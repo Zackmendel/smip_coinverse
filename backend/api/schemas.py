@@ -1,0 +1,217 @@
+"""Pydantic v2 response schemas for SMIP read-only REST API.
+
+All financial quantities use Python `Decimal` (serialized as exact decimal
+strings in JSON by Pydantic v2 — never converted to float). All timestamps are
+timezone-aware UTC datetimes.
+"""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Generic, TypeVar
+import uuid
+from pydantic import BaseModel, ConfigDict
+
+T = TypeVar("T")
+
+
+class PaginationMeta(BaseModel):
+    total: int
+    limit: int
+    offset: int
+
+
+class PaginatedResponse(BaseModel, Generic[T]):
+    items: list[T]
+    pagination: PaginationMeta
+
+
+class HealthResponse(BaseModel):
+    status: str
+    database: str
+    latency_ms: float
+    timestamp: datetime
+
+
+class TokenMarketSnapshotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    asset_id: uuid.UUID
+    ingestion_run_id: uuid.UUID | None = None
+    raw_api_response_id: int | None = None
+    aggregated_price_usd: Decimal | None = None
+    aggregated_market_cap_usd: Decimal | None = None
+    aggregated_fdv_usd: Decimal | None = None
+    aggregated_volume_24h_usd: Decimal | None = None
+    price_change_24h_pct: Decimal | None = None
+    source: str
+    observed_at: datetime
+    ingested_at: datetime
+
+
+class PoolSnapshotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    pool_id: uuid.UUID
+    ingestion_run_id: uuid.UUID | None = None
+    raw_api_response_id: int | None = None
+    pool_base_price_usd: Decimal | None = None
+    pool_quote_price_usd: Decimal | None = None
+    pool_liquidity_usd: Decimal | None = None
+    pool_volume_24h_usd: Decimal | None = None
+    pool_volume_1h_usd: Decimal | None = None
+    pool_fdv_usd: Decimal | None = None
+    pool_market_cap_usd: Decimal | None = None
+    buys_24h: int | None = None
+    sells_24h: int | None = None
+    unique_traders_24h: int | None = None
+    price_change_24h_pct: Decimal | None = None
+    locked_liquidity_pct: Decimal | None = None
+    source: str
+    observed_at: datetime
+    ingested_at: datetime
+
+
+class DexOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    slug: str
+    name: str
+
+
+class AssetSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    mint_address: str
+    coingecko_id: str | None = None
+    symbol: str | None = None
+    name: str | None = None
+    decimals: int | None = None
+    total_supply: Decimal | None = None
+    is_active: bool
+    latest_market_snapshot: TokenMarketSnapshotOut | None = None
+
+
+class AssetPoolLinkOut(BaseModel):
+    pool_id: uuid.UUID
+    pool_address: str
+    name: str | None = None
+    network: str
+    dex: DexOut | None = None
+    token_position: int | None = None
+    latest_snapshot: PoolSnapshotOut | None = None
+
+
+class PoolAssetLinkOut(BaseModel):
+    asset_id: uuid.UUID
+    mint_address: str
+    symbol: str | None = None
+    name: str | None = None
+    decimals: int | None = None
+    token_position: int | None = None
+
+
+class PoolSummaryOut(BaseModel):
+    id: uuid.UUID
+    pool_address: str
+    network: str
+    name: str | None = None
+    pool_fee_pct: Decimal | None = None
+    pool_created_at: datetime | None = None
+    dex: DexOut | None = None
+    latest_snapshot: PoolSnapshotOut | None = None
+
+
+class PoolDetailResponse(PoolSummaryOut):
+    assets: list[PoolAssetLinkOut]
+
+
+class OhlcvCandleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    pool_id: uuid.UUID
+    raw_api_response_id: int | None = None
+    timeframe: str
+    open_time: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    pool_volume_usd: Decimal
+    source: str
+    ingested_at: datetime
+
+
+class PoolTradeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    pool_id: uuid.UUID
+    raw_api_response_id: int | None = None
+    external_trade_id: str
+    tx_hash: str
+    block_number: int | None = None
+    tx_from_address: str | None = None
+    kind: str
+    from_token_address: str | None = None
+    to_token_address: str | None = None
+    from_token_amount: Decimal | None = None
+    to_token_amount: Decimal | None = None
+    price_from_usd: Decimal | None = None
+    price_to_usd: Decimal | None = None
+    pool_volume_usd: Decimal | None = None
+    is_anomalous: bool
+    traded_at: datetime
+    source: str
+    ingested_at: datetime
+
+
+class IntelligenceEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    asset_id: uuid.UUID | None = None
+    pool_id: uuid.UUID | None = None
+    event_type: str
+    severity: str
+    title: str
+    summary: str | None = None
+    metrics_json: dict[str, Any]
+    source: str
+    dedupe_key: str
+    detected_at: datetime
+    created_at: datetime
+
+
+class NewsItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    raw_api_response_id: int | None = None
+    url: str
+    title: str
+    source_name: str | None = None
+    author: str | None = None
+    image_url: str | None = None
+    item_type: str | None = None
+    related_coin_ids: list[str]
+    published_at: datetime | None = None
+    source: str
+    ingested_at: datetime
+
+
+class AssetDetailResponse(AssetSummaryOut):
+    pools: list[AssetPoolLinkOut]
+    recent_events: list[IntelligenceEventOut]
+    recent_news: list[NewsItemOut]
+
+
+class MarketOverviewResponse(BaseModel):
+    as_of: datetime
+    assets: list[AssetSummaryOut]
+    pools: list[PoolSummaryOut]
+    recent_events: list[IntelligenceEventOut]

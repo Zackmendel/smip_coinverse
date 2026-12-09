@@ -1,0 +1,1 @@
+"""SMIP FastAPI application package."""

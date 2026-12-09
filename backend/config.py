@@ -31,6 +31,7 @@ class DatabaseSettings(BaseSettings):
     db_pool_size: int = 5
     db_max_overflow: int = 10
     db_echo: bool = False
+    cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
     def require_database_url(self) -> str:
         if self.database_url is None:
