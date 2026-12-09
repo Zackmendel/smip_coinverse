@@ -46,7 +46,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_WATCHLIST_PATH,
         help=f"Path to declarative watchlist JSON (default: {DEFAULT_WATCHLIST_PATH}).",
     )
+    parser.add_argument(
+        "--cycles",
+        type=int,
+        default=1,
+        help="Number of bounded ingestion cycles to execute (1..10, default: 1).",
+    )
+    parser.add_argument(
+        "--interval-seconds",
+        type=int,
+        default=60,
+        help="Seconds to wait between cycles when --cycles > 1 (minimum 60s, default: 60).",
+    )
     return parser
+
+
+def validate_cycle_args(cycles: int, interval_seconds: int) -> None:
+    if cycles < 1 or cycles > 10:
+        raise ValueError("--cycles must be between 1 and 10 to prevent unbounded API usage.")
+    if cycles > 1 and interval_seconds < 60:
+        raise ValueError("--interval-seconds must be >= 60 when --cycles > 1.")
 
 
 def resolve_job_names(job_arg: str) -> list[str]:
@@ -80,6 +99,7 @@ def format_summary_lines(summaries: list[JobExecutionSummary]) -> list[str]:
 
 
 async def _run_cli(args: argparse.Namespace) -> int:
+    validate_cycle_args(args.cycles, args.interval_seconds)
     settings = get_settings()
     watchlist = load_watchlist(args.watchlist)
     engine = create_engine_from_settings(settings)
@@ -89,6 +109,8 @@ async def _run_cli(args: argparse.Namespace) -> int:
     onchain = OnchainProvider(settings)
     solana = SolanaRPCProvider(settings)
 
+    all_summaries: list[JobExecutionSummary] = []
+    job_names = resolve_job_names(args.job)
     try:
         ctx = IngestionContext(
             session_factory=session_factory,
@@ -97,15 +119,20 @@ async def _run_cli(args: argparse.Namespace) -> int:
             onchain=onchain,
             solana=solana,
         )
-        summaries = await execute_jobs(ctx, resolve_job_names(args.job))
+        for cycle in range(1, args.cycles + 1):
+            summaries = await execute_jobs(ctx, job_names)
+            all_summaries.extend(summaries)
+            if args.cycles > 1:
+                print(f"--- Cycle {cycle}/{args.cycles} ---")
+            for line in format_summary_lines(summaries):
+                print(line)
+            if cycle < args.cycles:
+                await asyncio.sleep(args.interval_seconds)
     finally:
         await asyncio.gather(cg.aclose(), onchain.aclose(), solana.aclose())
         await engine.dispose()
 
-    for line in format_summary_lines(summaries):
-        print(line)
-
-    if any(s.status == "failed" for s in summaries):
+    if any(s.status == "failed" for s in all_summaries):
         return 1
     return 0
 

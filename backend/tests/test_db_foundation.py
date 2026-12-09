@@ -376,24 +376,60 @@ async def test_pg_idempotent_ingestion_and_precision_with_fixtures() -> None:
                     )
 
                     await finish_ingestion_run(session, run.id, status="success", records_written=10)
-                    return sol.id, pool.id, market_snap.id
+                    return sol.id, pool.id, market_snap.id, run.id
 
                 # Run 1
-                sol_id_1, pool_id_1, snap_id_1 = await run_ingest_once()
+                sol_id_1, pool_id_1, snap_id_1, _run_id_1 = await run_ingest_once()
                 # Run 2 (idempotent replay)
-                sol_id_2, pool_id_2, snap_id_2 = await run_ingest_once()
+                sol_id_2, pool_id_2, snap_id_2, run_id_2 = await run_ingest_once()
 
                 assert sol_id_1 == sol_id_2
                 assert pool_id_1 == pool_id_2
                 assert snap_id_1 == snap_id_2
 
-                # Assert exact deduplicated counts
-                assert (await session.scalar(select(func.count()).select_from(TokenMarketSnapshot))) == 1
-                assert (await session.scalar(select(func.count()).select_from(PoolSnapshot))) == 1
-                assert (await session.scalar(select(func.count()).select_from(OhlcvCandle))) == 3
-                assert (await session.scalar(select(func.count()).select_from(PoolTrade))) == 3
-                assert (await session.scalar(select(func.count()).select_from(TokenHolderSnapshot))) == 3
-                assert (await session.scalar(select(func.count()).select_from(NewsItem))) == 3
+                # Assert exact deduplicated counts for this test's ingestion run
+                assert (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(TokenMarketSnapshot)
+                        .where(TokenMarketSnapshot.ingestion_run_id == run_id_2)
+                    )
+                ) == 1
+                assert (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(PoolSnapshot)
+                        .where(PoolSnapshot.ingestion_run_id == run_id_2)
+                    )
+                ) == 1
+                assert (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(OhlcvCandle)
+                        .where(OhlcvCandle.ingestion_run_id == run_id_2)
+                    )
+                ) == 3
+                assert (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(PoolTrade)
+                        .where(PoolTrade.ingestion_run_id == run_id_2)
+                    )
+                ) == 3
+                assert (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(TokenHolderSnapshot)
+                        .where(TokenHolderSnapshot.ingestion_run_id == run_id_2)
+                    )
+                ) == 3
+                assert (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(NewsItem)
+                        .where(NewsItem.ingestion_run_id == run_id_2)
+                    )
+                ) == 3
 
                 # Assert zero silent rounding on 36-decimal raw trade volume
                 stored_vol = await session.scalar(
@@ -772,7 +808,11 @@ async def test_pg_raw_api_response_traceability_and_upsert_update() -> None:
                     TokenHolderSnapshot,
                     NewsItem,
                 ):
-                    assert (await session.scalar(select(model_cls.raw_api_response_id))) == raw1.id
+                    assert (
+                        await session.scalar(
+                            select(model_cls.raw_api_response_id).where(model_cls.ingestion_run_id == run.id)
+                        )
+                    ) == raw1.id
 
                 # Idempotent upsert updates raw_api_response_id to raw2 without duplicating rows
                 await write_all_six(raw2.id)
@@ -784,12 +824,28 @@ async def test_pg_raw_api_response_traceability_and_upsert_update() -> None:
                     TokenHolderSnapshot,
                     NewsItem,
                 ):
-                    assert (await session.scalar(select(func.count()).select_from(model_cls))) == 1
-                    assert (await session.scalar(select(model_cls.raw_api_response_id))) == raw2.id
+                    assert (
+                        await session.scalar(
+                            select(func.count())
+                            .select_from(model_cls)
+                            .where(model_cls.ingestion_run_id == run.id)
+                        )
+                    ) == 1
+                    assert (
+                        await session.scalar(
+                            select(model_cls.raw_api_response_id).where(model_cls.ingestion_run_id == run.id)
+                        )
+                    ) == raw2.id
 
                 # Backward-compatible NULL raw_api_response_id also works
                 await write_all_six(None)
-                assert (await session.scalar(select(TokenMarketSnapshot.raw_api_response_id))) is None
+                assert (
+                    await session.scalar(
+                        select(TokenMarketSnapshot.raw_api_response_id).where(
+                            TokenMarketSnapshot.ingestion_run_id == run.id
+                        )
+                    )
+                ) is None
 
             await trans.rollback()
     finally:

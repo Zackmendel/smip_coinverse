@@ -37,11 +37,19 @@ from backend.providers.coingecko import CoinMarket, GenericCoinGeckoResponse, Si
 from backend.providers.http import parse_json_decimal
 from backend.providers.onchain import OnchainResponse, PoolDetailsBundle
 from backend.providers.solana_rpc import SolanaRPCResponse
+from backend.ingestion.monitoring import (
+    EndpointUsageRow,
+    OperationalStatusReport,
+    RunHealthRow,
+    TableFreshnessRow,
+    format_operational_report,
+)
 from backend.scripts.ingest import (
     build_parser,
     execute_jobs,
     format_summary_lines,
     resolve_job_names,
+    validate_cycle_args,
 )
 
 FIXTURES_DIR = Path("data/fixtures")
@@ -360,6 +368,34 @@ def test_secret_masking_and_cli_validation() -> None:
         ]
     )
     assert any("job=pools" in line and "status=success" in line for line in lines)
+
+    # Bounded cycle safety guards
+    validate_cycle_args(1, 0)
+    validate_cycle_args(2, 60)
+    with pytest.raises(ValueError, match="between 1 and 10"):
+        validate_cycle_args(11, 60)
+    with pytest.raises(ValueError, match=">= 60"):
+        validate_cycle_args(2, 10)
+
+    # Operational report formatting
+    from datetime import datetime, timezone
+
+    rep = OperationalStatusReport(
+        checked_at=datetime(2026, 12, 9, 13, 45, 0, tzinfo=timezone.utc),
+        freshness=(
+            TableFreshnessRow("pool_snapshots", 3, 3, None, None, 1.2, False),
+        ),
+        endpoint_usage=(
+            EndpointUsageRow("onchain", "GET /onchain/networks/solana/pools/multi/{addresses}", 2, 3, 3),
+        ),
+        run_health=(
+            RunHealthRow("pools", 3, 3, 0, 0, 0, None),
+        ),
+        total_raw_responses=23,
+        unlinked_normalized_rows=0,
+    )
+    rep_lines = format_operational_report(rep)
+    assert any("pool_snapshots: rows=3 linked=3" in line and "[FRESH]" in line for line in rep_lines)
 
 
 # ---------------------------------------------------------------------------
