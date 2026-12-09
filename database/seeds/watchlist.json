@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "network": "solana",
+  "notes": "Verified initial watchlist identifiers only. Unverified JUP, RAY, BONK, and WIF identifiers are intentionally omitted pending live provider verification.",
+  "assets": [
+    {
+      "mint_address": "So11111111111111111111111111111111111111112",
+      "coingecko_id": "solana",
+      "symbol": "SOL",
+      "name": "Wrapped SOL",
+      "decimals": null,
+      "is_active": true,
+      "is_wrapped_native": true,
+      "supply_semantics": "wrapped_mint_only",
+      "supply_note": "So11111111111111111111111111111111111111112 is the Wrapped SOL (WSOL) SPL mint. Solana RPC getTokenSupply returns wrapped SOL supply only and must not be treated as total native or circulating SOL supply.",
+      "evidence": [
+        "backend/scripts/smoke_endpoints.py",
+        "data/fixtures/coingecko_simple_price.json",
+        "data/fixtures/onchain_multi_pools.json",
+        "data/fixtures/onchain_pool_details_and_trades.json",
+        "data/fixtures/onchain_top_holders.json"
+      ]
+    },
+    {
+      "mint_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "coingecko_id": null,
+      "symbol": "USDC",
+      "name": "USD Coin",
+      "decimals": 6,
+      "is_active": true,
+      "is_wrapped_native": false,
+      "supply_semantics": "spl_mint",
+      "supply_note": "Standard SPL token mint; decimals=6 verified via solana_get_token_supply.json. coingecko_id left null until verified against /coins/markets.",
+      "evidence": [
+        "backend/scripts/smoke_endpoints.py",
+        "data/fixtures/coingecko_simple_token_price_solana.json",
+        "data/fixtures/solana_get_token_supply.json",
+        "data/fixtures/onchain_multi_pools.json",
+        "data/fixtures/onchain_pool_details_and_trades.json"
+      ]
+    }
+  ],
+  "pools": [
+    {
+      "pool_address": "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2",
+      "dex_slug": "raydium",
+      "dex_name": "Raydium",
+      "network": "solana",
+      "name": "SOL / USDC",
+      "base_mint": "So11111111111111111111111111111111111111112",
+      "quote_mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "evidence": [
+        "backend/scripts/smoke_endpoints.py",
+        "data/fixtures/onchain_multi_pools.json",
+        "data/fixtures/onchain_pool_details_and_trades.json"
+      ]
+    }
+  ]
+}

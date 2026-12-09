@@ -1,0 +1,65 @@
+from urllib.parse import urlsplit, urlunsplit
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def mask_url(url: str) -> str:
+    """Mask query parameters and credentials in a URL before logging or raising errors."""
+    parts = urlsplit(url)
+    netloc = parts.hostname or ""
+    if parts.port:
+        netloc = f"{netloc}:{parts.port}"
+    query = "***" if parts.query else ""
+    return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
+
+
+class DatabaseSettings(BaseSettings):
+    """Database-only settings loaded from environment variables and .env.
+
+    Allows Alembic migrations, DB health checks, and DB tests to run without
+    requiring external provider API keys.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: SecretStr | None = None
+    database_migration_url: SecretStr | None = None
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    db_echo: bool = False
+
+    def require_database_url(self) -> str:
+        if self.database_url is None:
+            raise ValueError("DATABASE_URL is required for database operations.")
+        return self.database_url.get_secret_value()
+
+    def require_migration_url(self) -> str:
+        if self.database_migration_url is not None:
+            return self.database_migration_url.get_secret_value()
+        if self.database_url is not None:
+            return self.database_url.get_secret_value()
+        raise ValueError("DATABASE_MIGRATION_URL (or DATABASE_URL) is required for migrations.")
+
+
+class Settings(DatabaseSettings):
+    """Full application settings loaded from environment variables and .env."""
+
+    coingecko_api_key: SecretStr
+    coingecko_base_url: str = "https://pro-api.coingecko.com/api/v3/"
+    coingecko_onchain_base_url: str = "https://pro-api.coingecko.com/api/v3/onchain"
+    geckoterminal_base_url: str = "https://api.geckoterminal.com/api/v2"
+    solana_rpc_url: SecretStr
+
+
+def get_database_settings() -> DatabaseSettings:
+    """Instantiate and validate database settings."""
+    return DatabaseSettings()
+
+
+def get_settings() -> Settings:
+    """Instantiate and validate full application settings at startup."""
+    return Settings()
