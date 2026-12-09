@@ -2,9 +2,9 @@
 
 Strict account-vs-owner semantics:
 - `normalize_onchain_top_holders` emits `subject_type='provider_unclassified'`,
-  `token_account_address=None`, `owner_address=None`. It sets
-  `is_lp_or_program=True` ONLY when the provider explicitly labels the holder
-  `"LP"`, and `None` otherwise (never infers LP/program ownership without evidence).
+  `token_account_address=None`, `owner_address=None`, and `is_lp_or_program=None`.
+  It preserves the provider-supplied `label` (e.g., `"LP"`) without treating an
+  unverified provider label as independent proof of LP/program ownership.
 - `normalize_solana_largest_accounts` emits `subject_type='token_account'`,
   `token_account_address=address`, `owner_address=None` (never equates SPL
   token accounts with unique wallet owners).
@@ -118,8 +118,6 @@ def normalize_onchain_top_holders(
 
         address = require_non_empty_str(raw_holder.get("address"), record_ref=ref, field="address")
         label = optional_str(raw_holder.get("label"), record_ref=ref, field="label")
-        # Only mark is_lp_or_program=True when provider supplies explicit LP label; otherwise None (unknown)
-        is_lp_or_program = True if label is not None and label.upper() == "LP" else None
 
         results.append(
             NormalizedTokenHolderSnapshot(
@@ -130,7 +128,7 @@ def normalize_onchain_top_holders(
                 owner_address=None,
                 rank=to_int(raw_holder.get("rank"), record_ref=ref, field="rank"),
                 label=label,
-                is_lp_or_program=is_lp_or_program,
+                is_lp_or_program=None,
                 amount=to_decimal(raw_holder.get("amount"), record_ref=ref, field="amount"),
                 pct_supply=to_decimal(raw_holder.get("percentage"), record_ref=ref, field="percentage"),
                 value_usd=to_decimal(raw_holder.get("value"), record_ref=ref, field="value"),

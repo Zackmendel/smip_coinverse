@@ -300,7 +300,7 @@ def test_normalize_onchain_ohlcv_and_trades_validation_errors() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_normalize_onchain_top_holders_preserves_unclassified_and_lp_label_only() -> None:
+def test_normalize_onchain_top_holders_preserves_unclassified_and_does_not_infer_lp_ownership() -> None:
     fixture = parse_json_decimal((FIXTURES_DIR / "onchain_top_holders.json").read_text())
     holders = normalize_onchain_top_holders(fixture, mint_address=SOL_MINT)
 
@@ -308,16 +308,16 @@ def test_normalize_onchain_top_holders_preserves_unclassified_and_lp_label_only(
     expected_ts = datetime(2026, 12, 8, 17, 16, 18, 100000, tzinfo=timezone.utc)
     assert {h.observed_at for h in holders} == {expected_ts}
 
-    # Rank 1 has explicit label="LP"
+    # Rank 1 has provider label="LP" -> preserve label, but do NOT promote to verified is_lp_or_program=True
     assert holders[0].subject_type == "provider_unclassified"
     assert holders[0].token_account_address is None
     assert holders[0].owner_address is None
     assert holders[0].label == "LP"
-    assert holders[0].is_lp_or_program is True
+    assert holders[0].is_lp_or_program is None
     assert holders[0].amount == Decimal("4214706.811870312")
     assert holders[0].pct_supply == Decimal("30.3426")
 
-    # Rank 2 has label=null -> is_lp_or_program must stay None (never inferred False/True)
+    # Rank 2 has label=null -> remains unclassified with is_lp_or_program=None
     assert holders[1].subject_type == "provider_unclassified"
     assert holders[1].owner_address is None
     assert holders[1].label is None
