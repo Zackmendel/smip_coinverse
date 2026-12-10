@@ -1,0 +1,36 @@
+from backend.reporting.evidence_selector import select_evidence_package
+from backend.reporting.gemini_client import (
+    PROMPT_VERSION,
+    GeminiReportClient,
+    parse_and_validate_report_json,
+)
+from backend.reporting.schemas import (
+    EvidenceItem,
+    EvidencePackage,
+    GeneratedReportContent,
+    NumericClaim,
+    ReportFreshness,
+    ReportGenerationError,
+    ReportObservation,
+    ReportScope,
+    ReportValidationError,
+    validate_report_against_evidence,
+)
+from backend.reporting.service import PersistedReportResult, generate_and_persist_report
+
+__all__ = [
+    "PROMPT_VERSION",
+    "GeminiReportClient",
+    "parse_and_validate_report_json",
+    "EvidenceItem",
+    "EvidencePackage",
+    "GeneratedReportContent",
+    "ReportGenerationError",
+    "ReportObservation",
+    "ReportScope",
+    "ReportValidationError",
+    "validate_report_against_evidence",
+    "select_evidence_package",
+    "PersistedReportResult",
+    "generate_and_persist_report",
+]

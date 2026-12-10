@@ -215,3 +215,40 @@ class MarketOverviewResponse(BaseModel):
     assets: list[AssetSummaryOut]
     pools: list[PoolSummaryOut]
     recent_events: list[IntelligenceEventOut]
+
+
+class ReportEvidenceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    report_id: uuid.UUID
+    evidence_type: str
+    source: str
+    record_id: str | None = None
+    observed_at: datetime | None = None
+    ingested_at: datetime | None = None
+    ingestion_run_id: uuid.UUID | None = None
+    evidence_snapshot: dict[str, Any]
+    source_url: str | None = None
+    created_at: datetime
+
+
+class AiReportSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    scope_type: str
+    asset_id: uuid.UUID | None = None
+    pool_id: uuid.UUID | None = None
+    status: str
+    title: str
+    model_name: str
+    prompt_version: str | None = None
+    generated_at: datetime
+    updated_at: datetime
+
+
+class AiReportDetailOut(AiReportSummaryOut):
+    report_json: dict[str, Any]
+    evidence: list[ReportEvidenceOut]
+

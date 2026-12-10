@@ -1,5 +1,5 @@
 from urllib.parse import urlsplit, urlunsplit
-from pydantic import SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,6 +32,17 @@ class DatabaseSettings(BaseSettings):
     db_max_overflow: int = 10
     db_echo: bool = False
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    gemini_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GEMINI_API_KEY", "GEMINI_API"),
+    )
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+
+    def require_gemini_api_key(self) -> str:
+        if self.gemini_api_key is None:
+            raise ValueError("GEMINI_API (or GEMINI_API_KEY) is required for AI report generation.")
+        return self.gemini_api_key.get_secret_value()
 
     def require_database_url(self) -> str:
         if self.database_url is None:
