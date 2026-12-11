@@ -1,0 +1,291 @@
+/**
+ * Strict TypeScript interfaces mirroring SMIP FastAPI Pydantic v2 schemas
+ * (`backend/api/schemas.py`).
+ *
+ * Financial quantities are serialized by FastAPI/Pydantic v2 as exact decimal
+ * strings (never floats) and may be `null` when a provider does not supply them.
+ * Timestamps are ISO-8601 UTC strings.
+ */
+
+export interface HealthResponse {
+  status: string;
+  database: string;
+  latency_ms: number;
+  timestamp: string;
+}
+
+export interface TokenMarketSnapshot {
+  id: number;
+  asset_id: string;
+  ingestion_run_id: string | null;
+  raw_api_response_id: number | null;
+  aggregated_price_usd: string | null;
+  aggregated_market_cap_usd: string | null;
+  aggregated_fdv_usd: string | null;
+  aggregated_volume_24h_usd: string | null;
+  price_change_24h_pct: string | null;
+  source: string;
+  observed_at: string;
+  ingested_at: string;
+}
+
+export interface PoolSnapshot {
+  id: number;
+  pool_id: string;
+  ingestion_run_id: string | null;
+  raw_api_response_id: number | null;
+  pool_base_price_usd: string | null;
+  pool_quote_price_usd: string | null;
+  pool_liquidity_usd: string | null;
+  pool_volume_24h_usd: string | null;
+  pool_volume_1h_usd: string | null;
+  pool_fdv_usd: string | null;
+  pool_market_cap_usd: string | null;
+  buys_24h: number | null;
+  sells_24h: number | null;
+  unique_traders_24h: number | null;
+  price_change_24h_pct: string | null;
+  locked_liquidity_pct: string | null;
+  source: string;
+  observed_at: string;
+  ingested_at: string;
+}
+
+export interface DexSummary {
+  id: string;
+  slug: string;
+  name: string;
+}
+
+export interface AssetSummary {
+  id: string;
+  mint_address: string;
+  coingecko_id: string | null;
+  symbol: string | null;
+  name: string | null;
+  decimals: number | null;
+  total_supply: string | null;
+  is_active: boolean;
+  latest_market_snapshot: TokenMarketSnapshot | null;
+}
+
+export interface PoolSummary {
+  id: string;
+  pool_address: string;
+  network: string;
+  name: string | null;
+  pool_fee_pct: string | null;
+  pool_created_at: string | null;
+  dex: DexSummary | null;
+  latest_snapshot: PoolSnapshot | null;
+}
+
+export type IntelligenceSeverity = "info" | "warning" | "critical";
+
+export interface IntelligenceEvent {
+  id: string;
+  asset_id: string | null;
+  pool_id: string | null;
+  event_type: string;
+  severity: IntelligenceSeverity | string;
+  title: string;
+  summary: string | null;
+  metrics_json: Record<string, unknown>;
+  source: string;
+  dedupe_key: string;
+  detected_at: string;
+  created_at: string;
+}
+
+export interface MarketOverviewResponse {
+  /** Response generation timestamp from FastAPI (not necessarily the latest snapshot observation time). */
+  as_of: string;
+  assets: AssetSummary[];
+  pools: PoolSummary[];
+  recent_events: IntelligenceEvent[];
+}
+
+export interface PaginationMeta {
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  pagination: PaginationMeta;
+}
+
+export interface AssetPoolLink {
+  pool_id: string;
+  pool_address: string;
+  name: string | null;
+  network: string;
+  dex: DexSummary | null;
+  /** 0 = base token, 1 = quote token, null = unspecified */
+  token_position: number | null;
+  latest_snapshot: PoolSnapshot | null;
+}
+
+export interface PoolAssetLink {
+  asset_id: string;
+  mint_address: string;
+  symbol: string | null;
+  name: string | null;
+  decimals: number | null;
+  /** 0 = base token, 1 = quote token, null = unspecified */
+  token_position: number | null;
+}
+
+export interface PoolDetailResponse extends PoolSummary {
+  assets: PoolAssetLink[];
+}
+
+export type OhlcvTimeframe = "minute" | "hour" | "day";
+
+export interface OhlcvCandle {
+  id: number;
+  pool_id: string;
+  raw_api_response_id: number | null;
+  timeframe: OhlcvTimeframe | string;
+  open_time: string;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  pool_volume_usd: string;
+  source: string;
+  ingested_at: string;
+}
+
+export interface PoolTrade {
+  id: number;
+  pool_id: string;
+  raw_api_response_id: number | null;
+  external_trade_id: string;
+  tx_hash: string;
+  block_number: number | null;
+  tx_from_address: string | null;
+  kind: "buy" | "sell" | string;
+  from_token_address: string | null;
+  to_token_address: string | null;
+  from_token_amount: string | null;
+  to_token_amount: string | null;
+  price_from_usd: string | null;
+  price_to_usd: string | null;
+  pool_volume_usd: string | null;
+  is_anomalous: boolean;
+  traded_at: string;
+  source: string;
+  ingested_at: string;
+}
+
+export interface NewsItem {
+  id: number;
+  raw_api_response_id: number | null;
+  url: string;
+  title: string;
+  source_name: string | null;
+  author: string | null;
+  image_url: string | null;
+  item_type: string | null;
+  related_coin_ids: string[];
+  published_at: string | null;
+  source: string;
+  ingested_at: string;
+}
+
+export interface AssetDetailResponse extends AssetSummary {
+  pools: AssetPoolLink[];
+  recent_events: IntelligenceEvent[];
+  recent_news: NewsItem[];
+}
+
+export type ReportScope = "market" | "asset" | "pool";
+export type ReportStatus = "draft" | "in_review" | "approved" | "rejected" | "published";
+export type ReportFreshness = "current" | "historical_stale";
+export type ReportConfidence = "low" | "medium" | "high";
+export type ReviewDecision = "approved" | "changes_requested" | "rejected";
+
+export interface ReportNumericClaim {
+  metric: string;
+  value: string;
+  unit: string;
+  evidence_id: string;
+  evidence_field: string;
+  display_precision?: number | null;
+}
+
+export interface ReportObservation {
+  statement: string;
+  classification: "fact" | "interpretation" | string;
+  evidence_ids: string[];
+  numeric_claims?: ReportNumericClaim[];
+}
+
+export interface ReportJsonContent {
+  title?: string;
+  scope?: ReportScope | string;
+  report_freshness?: ReportFreshness | string;
+  generated_at?: string;
+  as_of?: string;
+  earliest_evidence_at?: string | null;
+  latest_evidence_at?: string | null;
+  executive_summary?: string;
+  market_conditions?: string;
+  key_observations?: ReportObservation[];
+  positive_developments?: ReportObservation[];
+  risk_factors?: ReportObservation[];
+  intelligence_events?: ReportObservation[];
+  limitations?: string[];
+  confidence?: ReportConfidence | string;
+  evidence_references?: string[];
+  [key: string]: unknown;
+}
+
+export interface ReportEvidence {
+  id: number;
+  report_id: string;
+  evidence_type: string;
+  source: string;
+  record_id: string | null;
+  observed_at: string | null;
+  ingested_at: string | null;
+  ingestion_run_id: string | null;
+  evidence_snapshot: Record<string, unknown>;
+  source_url: string | null;
+  created_at: string;
+}
+
+export interface ReportApproval {
+  id: string;
+  report_id: string;
+  reviewer: string;
+  decision: ReviewDecision | string;
+  notes: string | null;
+  decided_at: string;
+}
+
+export interface AiReportSummary {
+  id: string;
+  scope_type: ReportScope | string;
+  asset_id: string | null;
+  pool_id: string | null;
+  status: ReportStatus | string;
+  title: string;
+  model_name: string;
+  prompt_version: string | null;
+  generated_at: string;
+  updated_at: string;
+}
+
+export interface AiReportDetail extends AiReportSummary {
+  report_json: ReportJsonContent;
+  evidence: ReportEvidence[];
+  approvals: ReportApproval[];
+}
+
+export interface ReportReviewActionResponse {
+  report: AiReportDetail;
+  approval: ReportApproval | null;
+}

@@ -1,0 +1,147 @@
+"use client";
+
+import * as React from "react";
+import {
+  CandlestickSeries,
+  ColorType,
+  HistogramSeries,
+  createChart,
+  type CandlestickData,
+  type HistogramData,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import { parseDecimalNumber } from "@/lib/format";
+import type { OhlcvCandle } from "@/types/api";
+
+/**
+ * Editorial-styled TradingView Lightweight Charts candlestick + volume chart.
+ *
+ * Strictly renders persisted pool OHLCV candles from `GET /api/v1/pools/{address}/ohlcv`.
+ * Sorts ascending by `open_time` and deduplicates timestamps as required by Lightweight Charts.
+ * Never fabricates missing intervals.
+ */
+export function PoolOhlcvChart({
+  candles,
+  height = 320,
+}: {
+  candles: OhlcvCandle[];
+  height?: number;
+}) {
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+
+  const seriesData = React.useMemo(() => {
+    const byTime = new Map<
+      number,
+      { candle: CandlestickData<UTCTimestamp>; volume: HistogramData<UTCTimestamp> }
+    >();
+
+    for (const row of candles) {
+      const ms = Date.parse(row.open_time);
+      const open = parseDecimalNumber(row.open);
+      const high = parseDecimalNumber(row.high);
+      const low = parseDecimalNumber(row.low);
+      const close = parseDecimalNumber(row.close);
+      const vol = parseDecimalNumber(row.pool_volume_usd);
+      if (
+        !Number.isFinite(ms) ||
+        open === null ||
+        high === null ||
+        low === null ||
+        close === null
+      ) {
+        continue;
+      }
+      const time = Math.floor(ms / 1000) as UTCTimestamp;
+      const isUp = close >= open;
+      byTime.set(time, {
+        candle: { time, open, high, low, close },
+        volume: {
+          time,
+          value: vol ?? 0,
+          color: isUp ? "rgba(15, 118, 110, 0.28)" : "rgba(185, 28, 28, 0.25)",
+        },
+      });
+    }
+
+    const sorted = Array.from(byTime.entries()).sort((a, b) => a[0] - b[0]);
+    return {
+      candles: sorted.map(([, v]) => v.candle),
+      volumes: sorted.map(([, v]) => v.volume),
+    };
+  }, [candles]);
+
+  React.useEffect(() => {
+    const container = containerRef.current;
+    if (!container || seriesData.candles.length === 0) return;
+
+    const chart = createChart(container, {
+      width: container.clientWidth,
+      height,
+      layout: {
+        background: { type: ColorType.Solid, color: "#FFFFFF" },
+        textColor: "#57534E",
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: "#F5F5F4" },
+        horzLines: { color: "#E7E5E4" },
+      },
+      crosshair: {
+        vertLine: { color: "#A8A29E", width: 1, style: 2 },
+        horzLine: { color: "#A8A29E", width: 1, style: 2 },
+      },
+      rightPriceScale: {
+        borderColor: "#E7E5E4",
+      },
+      timeScale: {
+        borderColor: "#E7E5E4",
+        timeVisible: true,
+        secondsVisible: false,
+      },
+    });
+
+    const candleSeries = chart.addSeries(CandlestickSeries, {
+      upColor: "#0F766E",
+      downColor: "#B91C1C",
+      borderUpColor: "#0F766E",
+      borderDownColor: "#B91C1C",
+      wickUpColor: "#0F766E",
+      wickDownColor: "#B91C1C",
+    });
+    candleSeries.setData(seriesData.candles);
+
+    const volumeSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: "volume" },
+      priceScaleId: "",
+    });
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.78, bottom: 0 },
+    });
+    volumeSeries.setData(seriesData.volumes);
+
+    chart.timeScale().fitContent();
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry && entry.contentRect.width > 0) {
+        chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
+      }
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      resizeObserver.disconnect();
+      chart.remove();
+    };
+  }, [seriesData, height]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="w-full overflow-hidden rounded-md border border-stone-200/80 bg-white"
+      style={{ height }}
+      aria-label="Pool-specific OHLCV price and volume chart"
+    />
+  );
+}

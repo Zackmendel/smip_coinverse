@@ -1,0 +1,409 @@
+/**
+ * Environment-configured client for the SMIP FastAPI backend.
+ *
+ * Architectural invariant: the frontend NEVER calls CoinGecko, GeckoTerminal,
+ * or Solana RPC directly. All market data flows exclusively through SMIP's
+ * PostgreSQL-backed FastAPI endpoints.
+ */
+
+import type {
+  AiReportDetail,
+  AiReportSummary,
+  AssetDetailResponse,
+  AssetPoolLink,
+  AssetSummary,
+  HealthResponse,
+  IntelligenceEvent,
+  IntelligenceSeverity,
+  MarketOverviewResponse,
+  NewsItem,
+  OhlcvCandle,
+  OhlcvTimeframe,
+  PaginatedResponse,
+  PoolDetailResponse,
+  PoolSummary,
+  PoolTrade,
+  ReportReviewActionResponse,
+  ReportScope,
+  ReportStatus,
+  TokenMarketSnapshot,
+} from "@/types/api";
+
+const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
+
+export function getApiBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+  const base = configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL;
+  return base.replace(/\/+$/, "");
+}
+
+export class ApiError extends Error {
+  readonly status: number | null;
+  readonly endpoint: string;
+
+  constructor(message: string, { status, endpoint }: { status: number | null; endpoint: string }) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.endpoint = endpoint;
+  }
+}
+
+function buildQuery(params: Record<string, string | number | boolean | null | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null) continue;
+    const str = String(value).trim();
+    if (str.length === 0) continue;
+    search.set(key, str);
+  }
+  const qs = search.toString();
+  return qs.length > 0 ? `?${qs}` : "";
+}
+
+async function requestJson<T>(
+  path: string,
+  arg: AbortSignal | { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal } = {}
+): Promise<T> {
+  const options =
+    arg instanceof AbortSignal ? { signal: arg } : arg;
+  const url = `${getApiBaseUrl()}${path}`;
+  const method = options.method ?? "GET";
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers: {
+        Accept: "application/json",
+        ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      cache: "no-store",
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    throw new ApiError(
+      `Unable to reach the SMIP API at ${getApiBaseUrl()}. Verify the FastAPI server is running.`,
+      { status: null, endpoint: path }
+    );
+  }
+
+  if (!response.ok) {
+    let detail = `Request failed with HTTP ${response.status}`;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body?.detail === "string" && body.detail.trim().length > 0) {
+        detail = body.detail;
+      } else if (Array.isArray(body?.detail) && body.detail.length > 0) {
+        const first = body.detail[0] as { msg?: unknown };
+        if (typeof first?.msg === "string") {
+          detail = first.msg;
+        }
+      }
+    } catch {
+      // Fall back to generic status message when response body is not JSON.
+    }
+    throw new ApiError(detail, { status: response.status, endpoint: path });
+  }
+
+  return (await response.json()) as T;
+}
+
+export async function fetchApiHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  return requestJson<HealthResponse>("/health", signal);
+}
+
+export async function fetchMarketOverview(
+  options: { eventsLimit?: number; signal?: AbortSignal } = {}
+): Promise<MarketOverviewResponse> {
+  const qs = buildQuery({ events_limit: options.eventsLimit ?? 10 });
+  return requestJson<MarketOverviewResponse>(`/api/v1/market/overview${qs}`, options.signal);
+}
+
+export async function fetchAssets(
+  options: {
+    q?: string;
+    activeOnly?: boolean;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<AssetSummary>> {
+  const qs = buildQuery({
+    q: options.q,
+    active_only: options.activeOnly ?? true,
+    limit: options.limit ?? 50,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<AssetSummary>>(`/api/v1/assets${qs}`, options.signal);
+}
+
+export async function fetchAssetDetail(
+  mint: string,
+  options: { eventsLimit?: number; newsLimit?: number; signal?: AbortSignal } = {}
+): Promise<AssetDetailResponse> {
+  const qs = buildQuery({
+    events_limit: options.eventsLimit ?? 10,
+    news_limit: options.newsLimit ?? 10,
+  });
+  return requestJson<AssetDetailResponse>(
+    `/api/v1/assets/${encodeURIComponent(mint)}${qs}`,
+    options.signal
+  );
+}
+
+export async function fetchAssetMarketHistory(
+  mint: string,
+  options: {
+    source?: string;
+    start?: string;
+    end?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<TokenMarketSnapshot>> {
+  const qs = buildQuery({
+    source: options.source,
+    start: options.start,
+    end: options.end,
+    limit: options.limit ?? 100,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<TokenMarketSnapshot>>(
+    `/api/v1/assets/${encodeURIComponent(mint)}/market${qs}`,
+    options.signal
+  );
+}
+
+export async function fetchAssetPools(
+  mint: string,
+  options: { signal?: AbortSignal } = {}
+): Promise<AssetPoolLink[]> {
+  return requestJson<AssetPoolLink[]>(
+    `/api/v1/assets/${encodeURIComponent(mint)}/pools`,
+    options.signal
+  );
+}
+
+export async function fetchPools(
+  options: { dexSlug?: string; limit?: number; offset?: number; signal?: AbortSignal } = {}
+): Promise<PaginatedResponse<PoolSummary>> {
+  const qs = buildQuery({
+    dex_slug: options.dexSlug,
+    limit: options.limit ?? 50,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<PoolSummary>>(`/api/v1/pools${qs}`, options.signal);
+}
+
+export async function fetchPoolDetail(
+  address: string,
+  options: { signal?: AbortSignal } = {}
+): Promise<PoolDetailResponse> {
+  return requestJson<PoolDetailResponse>(
+    `/api/v1/pools/${encodeURIComponent(address)}`,
+    options.signal
+  );
+}
+
+export async function fetchPoolOhlcv(
+  address: string,
+  options: {
+    timeframe?: OhlcvTimeframe;
+    start?: string;
+    end?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<OhlcvCandle>> {
+  const qs = buildQuery({
+    timeframe: options.timeframe ?? "hour",
+    start: options.start,
+    end: options.end,
+    limit: options.limit ?? 200,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<OhlcvCandle>>(
+    `/api/v1/pools/${encodeURIComponent(address)}/ohlcv${qs}`,
+    options.signal
+  );
+}
+
+export async function fetchPoolTrades(
+  address: string,
+  options: {
+    kind?: "buy" | "sell";
+    anomalousOnly?: boolean;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<PoolTrade>> {
+  const qs = buildQuery({
+    kind: options.kind,
+    anomalous_only: options.anomalousOnly ? true : undefined,
+    limit: options.limit ?? 25,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<PoolTrade>>(
+    `/api/v1/pools/${encodeURIComponent(address)}/trades${qs}`,
+    options.signal
+  );
+}
+
+export async function fetchIntelligenceEvents(
+  options: {
+    eventType?: string;
+    severity?: IntelligenceSeverity;
+    mint?: string;
+    poolAddress?: string;
+    start?: string;
+    end?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<IntelligenceEvent>> {
+  const qs = buildQuery({
+    event_type: options.eventType,
+    severity: options.severity,
+    mint: options.mint,
+    pool_address: options.poolAddress,
+    start: options.start,
+    end: options.end,
+    limit: options.limit ?? 25,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<IntelligenceEvent>>(
+    `/api/v1/intelligence/events${qs}`,
+    options.signal
+  );
+}
+
+export async function fetchIntelligenceEventDetail(
+  eventId: string,
+  options: { signal?: AbortSignal } = {}
+): Promise<IntelligenceEvent> {
+  return requestJson<IntelligenceEvent>(
+    `/api/v1/intelligence/events/${encodeURIComponent(eventId)}`,
+    options.signal
+  );
+}
+
+export async function fetchNews(
+  options: {
+    mint?: string;
+    coingeckoId?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<NewsItem>> {
+  const qs = buildQuery({
+    mint: options.mint,
+    coingecko_id: options.coingeckoId,
+    limit: options.limit ?? 20,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<NewsItem>>(`/api/v1/news${qs}`, options.signal);
+}
+
+export async function fetchReports(
+  options: {
+    scope?: ReportScope;
+    status?: ReportStatus;
+    mint?: string;
+    poolAddress?: string;
+    start?: string;
+    end?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<AiReportSummary>> {
+  const qs = buildQuery({
+    scope: options.scope,
+    status: options.status,
+    mint: options.mint,
+    pool_address: options.poolAddress,
+    start: options.start,
+    end: options.end,
+    limit: options.limit ?? 20,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<AiReportSummary>>(`/api/v1/reports${qs}`, options.signal);
+}
+
+export async function fetchReportDetail(
+  reportId: string,
+  options: { signal?: AbortSignal } = {}
+): Promise<AiReportDetail> {
+  return requestJson<AiReportDetail>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}`,
+    options.signal
+  );
+}
+
+export async function submitReportForReview(
+  reportId: string
+): Promise<ReportReviewActionResponse> {
+  return requestJson<ReportReviewActionResponse>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}/submit-for-review`,
+    { method: "POST" }
+  );
+}
+
+export async function approveReport(
+  reportId: string,
+  payload: { reviewer: string; notes?: string | null }
+): Promise<ReportReviewActionResponse> {
+  return requestJson<ReportReviewActionResponse>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}/approve`,
+    {
+      method: "POST",
+      body: {
+        reviewer: payload.reviewer,
+        ...(payload.notes && payload.notes.trim().length > 0
+          ? { notes: payload.notes.trim() }
+          : {}),
+      },
+    }
+  );
+}
+
+export async function requestReportChanges(
+  reportId: string,
+  payload: { reviewer: string; notes: string }
+): Promise<ReportReviewActionResponse> {
+  return requestJson<ReportReviewActionResponse>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}/request-changes`,
+    {
+      method: "POST",
+      body: {
+        reviewer: payload.reviewer,
+        notes: payload.notes,
+      },
+    }
+  );
+}
+
+export async function rejectReport(
+  reportId: string,
+  payload: { reviewer: string; notes: string }
+): Promise<ReportReviewActionResponse> {
+  return requestJson<ReportReviewActionResponse>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}/reject`,
+    {
+      method: "POST",
+      body: {
+        reviewer: payload.reviewer,
+        notes: payload.notes,
+      },
+    }
+  );
+}
