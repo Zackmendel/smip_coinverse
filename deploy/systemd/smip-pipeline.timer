@@ -1,0 +1,22 @@
+# SMIP Automated Research Pipeline — systemd timer template
+#
+# Triggers `smip-pipeline.service` every 15 minutes.
+# Because `smip-pipeline.service` is Type=oneshot, systemd will not start an
+# overlapping scheduled instance while a previous timer-triggered run is still active.
+# PostgreSQL session advisory locking remains the final concurrency safeguard
+# against overlapping manual CLI invocations.
+
+[Unit]
+Description=Run SMIP Automated Market Intelligence Pipeline every 15 minutes
+Documentation=file:///opt/smip_coinverse/docs/OPERATIONS.md
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:0/15
+RandomizedDelaySec=30s
+Persistent=true
+AccuracySec=15s
+Unit=smip-pipeline.service
+
+[Install]
+WantedBy=timers.target

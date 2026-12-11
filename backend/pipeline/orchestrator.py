@@ -27,6 +27,11 @@ from backend.pipeline.locks import (
     acquire_pipeline_lock,
     recover_stale_running_runs,
 )
+from backend.pipeline.reporting import (
+    AutomatedReportingSummary,
+    ReportAutomationPolicy,
+    run_automated_report_stage,
+)
 from backend.pipeline.schedule import (
     DEFAULT_PIPELINE_SCHEDULE,
     JobScheduleRule,
@@ -57,6 +62,7 @@ class PipelineExecutionResult:
     detection_status: DetectionOutcomeStatus = "skipped"
     detection_skip_reason: str | None = None
     detection_summary: IntelligenceRunSummary | None = None
+    reporting_summary: AutomatedReportingSummary | None = None
     recovered_pipeline_runs: int = 0
     recovered_ingestion_runs: int = 0
     error_summary: str | None = None
@@ -101,6 +107,7 @@ def compute_pipeline_status(
     *,
     job_summaries: Sequence[JobExecutionSummary],
     detection_status: DetectionOutcomeStatus,
+    reporting_failures: int = 0,
 ) -> Literal["success", "partial", "failed"]:
     """Compute aggregate pipeline status (`success`, `partial`, or `failed`)."""
     attempted = len(job_summaries)
@@ -109,12 +116,16 @@ def compute_pipeline_status(
     failed = sum(1 for s in job_summaries if s.status == "failed")
 
     if attempted == 0:
-        return "failed" if detection_status == "failed" else "success"
+        if detection_status == "failed":
+            return "failed"
+        if reporting_failures > 0:
+            return "partial"
+        return "success"
 
     if succeeded == 0 and partial == 0:
         return "failed"
 
-    if failed > 0 or partial > 0 or detection_status == "failed":
+    if failed > 0 or partial > 0 or detection_status == "failed" or reporting_failures > 0:
         return "partial"
 
     return "success"
@@ -195,6 +206,8 @@ async def run_pipeline_once(
     job_registry: Mapping[str, tuple[str, JobCallable]] | None = None,
     detect_fn: DetectCallable = run_intelligence_detection,
     status_fn: StatusCallable = collect_operational_status,
+    gemini_client: Any = None,
+    report_policy: ReportAutomationPolicy | None = None,
     now_fn: Callable[[], datetime] | None = None,
     lock_key: int = PIPELINE_ADVISORY_LOCK_KEY,
 ) -> PipelineExecutionResult:
@@ -235,6 +248,7 @@ async def run_pipeline_once(
         detection_status: DetectionOutcomeStatus = "skipped"
         detection_skip_reason: str | None = None
         detection_summary: IntelligenceRunSummary | None = None
+        reporting_summary: AutomatedReportingSummary | None = None
         errors: list[str] = []
 
         try:
@@ -296,9 +310,27 @@ async def run_pipeline_once(
                     detection_status = "failed"
                     errors.append(sanitize_text(f"detection: {type(exc).__name__}: {exc}"))
 
+            # 6. Automated AI research report generation (strictly draft-only).
+            if gemini_client is not None:
+                created_event_ids = (
+                    detection_summary.created_event_ids if detection_summary is not None else ()
+                )
+                reporting_summary = await run_automated_report_stage(
+                    session_factory,
+                    watchlist=ingestion_ctx.watchlist,
+                    gemini_client=gemini_client,
+                    created_event_ids=created_event_ids,
+                    pipeline_run_id=run_id,
+                    policy=report_policy,
+                    now_fn=clock,
+                )
+                if reporting_summary.failures:
+                    errors.extend(f"reporting: {e}" for e in reporting_summary.failures)
+
             final_status = compute_pipeline_status(
                 job_summaries=job_summaries,
                 detection_status=detection_status,
+                reporting_failures=len(reporting_summary.failures) if reporting_summary else 0,
             )
             completed_at = clock()
             error_summary = sanitize_text("; ".join(errors)) if errors else None
@@ -317,6 +349,19 @@ async def run_pipeline_once(
                 ),
                 "recovered_pipeline_runs": recovered_pipelines,
                 "recovered_ingestion_runs": recovered_ingestions,
+                "reporting": (
+                    {
+                        "triggers_discovered": reporting_summary.triggers_discovered,
+                        "reports_generated": reporting_summary.reports_generated,
+                        "attempts_made": reporting_summary.attempts_made,
+                        "generated_report_ids": [str(rid) for rid in reporting_summary.generated_report_ids],
+                        "skipped_by_reason": dict(reporting_summary.skipped_by_reason),
+                        "deferred_by_reason": dict(reporting_summary.deferred_by_reason),
+                        "failures_count": len(reporting_summary.failures),
+                    }
+                    if reporting_summary is not None
+                    else None
+                ),
             }
 
             await _finalize_pipeline_run(
@@ -345,6 +390,7 @@ async def run_pipeline_once(
                 detection_status=detection_status,
                 detection_skip_reason=detection_skip_reason,
                 detection_summary=detection_summary,
+                reporting_summary=reporting_summary,
                 recovered_pipeline_runs=recovered_pipelines,
                 recovered_ingestion_runs=recovered_ingestions,
                 error_summary=error_summary,

@@ -40,6 +40,8 @@ async def generate_and_persist_report(
     mint_address: str | None = None,
     pool_address: str | None = None,
     as_of: datetime | None = None,
+    trigger_key: str | None = None,
+    preselected_package: EvidencePackage | None = None,
 ) -> PersistedReportResult:
     """Select evidence, generate & validate report via Gemini, and persist as an immutable-evidence draft.
 
@@ -52,14 +54,17 @@ async def generate_and_persist_report(
     - Persists every evidence item in the package via `attach_report_evidence()`
       with polymorphic DB reference validation and immutable JSONB snapshots.
     """
-    async with session_factory() as session:
-        package: EvidencePackage = await select_evidence_package(
-            session,
-            scope=scope,
-            mint_address=mint_address,
-            pool_address=pool_address,
-            as_of=as_of,
-        )
+    if preselected_package is not None:
+        package = preselected_package
+    else:
+        async with session_factory() as session:
+            package = await select_evidence_package(
+                session,
+                scope=scope,
+                mint_address=mint_address,
+                pool_address=pool_address,
+                as_of=as_of,
+            )
 
     generated: GeneratedReportContent = await gemini_client.generate_report(package)
     cited_ids = validate_report_against_evidence(generated, package)
@@ -94,6 +99,7 @@ async def generate_and_persist_report(
             report_json=report_payload,
             model_name=model_name,
             prompt_version=prompt_version,
+            trigger_key=trigger_key,
         )
         session.add(report_row)
         await session.flush()

@@ -53,6 +53,16 @@ class PipelineHealthRow:
 
 
 @dataclass(frozen=True, slots=True)
+class ReportClaimHealthRow:
+    trigger_type: str
+    total_claims: int
+    completed_claims: int
+    failed_claims: int
+    active_claims: int
+    total_attempts: int
+
+
+@dataclass(frozen=True, slots=True)
 class OperationalStatusReport:
     checked_at: datetime
     freshness: tuple[TableFreshnessRow, ...]
@@ -61,6 +71,10 @@ class OperationalStatusReport:
     total_raw_responses: int
     unlinked_normalized_rows: int
     pipeline_health: tuple[PipelineHealthRow, ...] = ()
+    report_claim_health: tuple[ReportClaimHealthRow, ...] = ()
+    gemini_configured: bool | None = None
+    gemini_model: str | None = None
+    auto_reports_enabled: bool | None = None
 
 
 # Default freshness SLAs in minutes per observation table
@@ -87,6 +101,9 @@ async def collect_operational_status(
     session_factory: async_sessionmaker[AsyncSession],
     *,
     freshness_sla_minutes: dict[str, int] | None = None,
+    gemini_configured: bool | None = None,
+    gemini_model: str | None = None,
+    auto_reports_enabled: bool | None = None,
 ) -> OperationalStatusReport:
     """Query PostgreSQL for freshness, API call counts, run health, and raw-response traceability."""
     now = datetime.now(timezone.utc)
@@ -216,6 +233,33 @@ async def collect_operational_status(
                 )
             )
 
+        claim_rows: list[ReportClaimHealthRow] = []
+        claim_result = (
+            await session.execute(
+                text(
+                    "SELECT trigger_type, COUNT(*), "
+                    "SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN status = 'claimed' THEN 1 ELSE 0 END), "
+                    "COALESCE(SUM(attempts), 0) "
+                    "FROM report_trigger_claims "
+                    "GROUP BY trigger_type "
+                    "ORDER BY trigger_type"
+                )
+            )
+        ).all()
+        for r in claim_result:
+            claim_rows.append(
+                ReportClaimHealthRow(
+                    trigger_type=str(r[0]),
+                    total_claims=int(r[1]),
+                    completed_claims=int(r[2]),
+                    failed_claims=int(r[3]),
+                    active_claims=int(r[4]),
+                    total_attempts=int(r[5]),
+                )
+            )
+
     return OperationalStatusReport(
         checked_at=now,
         freshness=tuple(freshness_rows),
@@ -224,6 +268,10 @@ async def collect_operational_status(
         total_raw_responses=total_raw,
         unlinked_normalized_rows=unlinked_total,
         pipeline_health=tuple(pipeline_rows),
+        report_claim_health=tuple(claim_rows),
+        gemini_configured=gemini_configured,
+        gemini_model=gemini_model,
+        auto_reports_enabled=auto_reports_enabled,
     )
 
 
@@ -269,5 +317,28 @@ def format_operational_report(report: OperationalStatusReport) -> list[str]:
                 f"    - {p.pipeline_name}: total={p.total_runs} ok={p.success_runs} "
                 f"partial={p.partial_runs} failed={p.failed_runs} running={p.running_runs} "
                 f"last_completed={last_done}"
+            )
+    lines.append("")
+    lines.append("  Automated Report Claims:")
+    if report.gemini_configured is False:
+        lines.append(
+            "    - reporting_availability: UNAVAILABLE (GEMINI_API / GEMINI_API_KEY not configured — "
+            "automated research report generation is skipped; ingestion and intelligence detection are unaffected)"
+        )
+    elif report.auto_reports_enabled is False:
+        lines.append(
+            "    - reporting_availability: DISABLED (AUTO_REPORTS_ENABLED=false — "
+            "automated research report generation is skipped; ingestion and intelligence detection are unaffected)"
+        )
+    elif report.gemini_configured is True:
+        model_label = report.gemini_model or "configured"
+        lines.append(f"    - reporting_availability: AVAILABLE (model={model_label})")
+    if not report.report_claim_health:
+        lines.append("    - (no automated report claims recorded yet)")
+    else:
+        for c in report.report_claim_health:
+            lines.append(
+                f"    - {c.trigger_type}: claims={c.total_claims} completed={c.completed_claims} "
+                f"failed={c.failed_claims} active={c.active_claims} attempts={c.total_attempts}"
             )
     return lines

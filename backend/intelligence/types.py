@@ -60,3 +60,4 @@ class IntelligenceRunSummary:
     events_deduplicated: int
     skipped_detectors: tuple[tuple[str, str], ...]
     errors: tuple[str, ...] = ()
+    created_event_ids: tuple[uuid.UUID, ...] = ()

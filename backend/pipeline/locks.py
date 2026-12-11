@@ -8,7 +8,7 @@ import uuid
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from backend.models.provenance import IngestionRun, PipelineRun
+from backend.models.provenance import IngestionRun, PipelineRun, ReportTriggerClaim
 
 logger = logging.getLogger(__name__)
 
@@ -145,5 +145,23 @@ async def recover_stale_running_runs(
             )
         )
         recovered_ingestions = int(ingestion_res.rowcount or 0)
+
+    # Also release any abandoned automated report claims owned by the orphaned pipeline runs
+    # so they are marked failed and eligible for controlled retry rather than permanently stuck.
+    await session.execute(
+        update(ReportTriggerClaim)
+        .where(
+            ReportTriggerClaim.pipeline_run_id.in_(orphan_pipeline_ids),
+            ReportTriggerClaim.status == "claimed",
+        )
+        .values(
+            status="failed",
+            next_retry_after=now_utc,
+            error_message=(
+                "Recovered abandoned report trigger claim after parent pipeline "
+                "execution terminated unexpectedly."
+            ),
+        )
+    )
 
     return recovered_pipelines, recovered_ingestions

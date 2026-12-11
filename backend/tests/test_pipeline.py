@@ -167,6 +167,196 @@ def test_pipeline_cli_parser_exit_codes_and_summary_formatting() -> None:
     assert exit_code_for_result(PipelineExecutionResult(lock_acquired=True, pipeline_name="p", status="failed")) == 1
 
 
+@pytest.mark.asyncio
+async def test_preflight_and_pipeline_cli_handle_missing_config_without_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    """Verify clean failure on missing required configuration without leaking secrets."""
+    from pathlib import Path
+    from backend.scripts.preflight import run_preflight
+    from backend.scripts.run_pipeline import _run_cli
+
+    monkeypatch.chdir(tmp_path)
+    for var in (
+        "DATABASE_URL",
+        "COINGECKO_API_KEY",
+        "SOLANA_RPC_URL",
+        "GEMINI_API",
+        "TELEGRAM_BOT_TOKEN",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    ok, lines = await run_preflight()
+    assert ok is False
+    joined = "\n".join(lines)
+    assert "FAILED" in joined
+    assert "coingecko_api_key" in joined.lower() or "solana_rpc_url" in joined.lower()
+
+    exit_code = await _run_cli(build_parser().parse_args(["--once"]))
+    assert exit_code == 1
+
+    # Static validation: systemd templates contain no secrets and preserve required directives
+    repo_root = Path(__file__).resolve().parents[2]
+    svc_text = (repo_root / "deploy/systemd/smip-pipeline.service").read_text()
+    tmr_text = (repo_root / "deploy/systemd/smip-pipeline.timer").read_text()
+    assert "Type=oneshot" in svc_text
+    assert "Restart=no" in svc_text
+    assert "ProtectSystem=strict" in svc_text
+    assert "ProtectHome=yes" in svc_text
+    assert "PYTHONDONTWRITEBYTECODE=1" in svc_text
+    assert "-m backend.scripts.run_pipeline --once" in svc_text
+    assert "OnCalendar=*:0/15" in tmr_text
+    assert "Persistent=true" in tmr_text
+    for forbidden in ("COINGECKO_API_KEY=", "GEMINI_API=", "TELEGRAM_BOT_TOKEN=", "DATABASE_URL="):
+        assert forbidden not in svc_text
+        assert forbidden not in tmr_text
+
+
+@pytest.mark.asyncio
+async def test_wait_for_database_ready_bounded_retry_and_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify bounded PostgreSQL readiness retry succeeds on recovery and fails cleanly on timeout."""
+    from backend.db import health as health_mod
+    from backend.db.health import DatabaseHealthResult, wait_for_database_ready
+
+    # 1. Transient failure followed by recovery within timeout
+    calls = 0
+
+    async def flaky_probe(_engine: object) -> DatabaseHealthResult:
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            return DatabaseHealthResult(ok=False, latency_ms=1.0, detail="database unavailable")
+        return DatabaseHealthResult(ok=True, latency_ms=2.5, detail="connected")
+
+    monkeypatch.setattr(health_mod, "check_database_health", flaky_probe)
+    res, attempts = await wait_for_database_ready(
+        object(),  # type: ignore[arg-type]
+        timeout_seconds=1.0,
+        poll_interval_seconds=0.01,
+    )
+    assert res.ok is True
+    assert attempts == 3
+
+    # 2. Persistent failure hits bounded timeout with explicit diagnostic
+    async def always_down(_engine: object) -> DatabaseHealthResult:
+        return DatabaseHealthResult(ok=False, latency_ms=1.0, detail="database unavailable")
+
+    monkeypatch.setattr(health_mod, "check_database_health", always_down)
+    res_fail, fail_attempts = await wait_for_database_ready(
+        object(),  # type: ignore[arg-type]
+        timeout_seconds=0.05,
+        poll_interval_seconds=0.01,
+    )
+    assert res_fail.ok is False
+    assert fail_attempts >= 2
+    assert "not ready after" in res_fail.detail
+
+    # 3. timeout_seconds=0 performs exactly one immediate probe
+    res_zero, zero_attempts = await wait_for_database_ready(
+        object(),  # type: ignore[arg-type]
+        timeout_seconds=0.0,
+        poll_interval_seconds=0.01,
+    )
+    assert res_zero.ok is False
+    assert zero_attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_sigterm_and_sigint_return_deterministic_posix_exit_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify SIGTERM returns 143, SIGINT returns 130, and active task receives CancelledError."""
+    import asyncio
+    import os
+    import signal
+    from backend.scripts import run_pipeline as rp
+
+    assert rp.exit_code_for_signal(signal.SIGTERM) == 143
+    assert rp.exit_code_for_signal(signal.SIGINT) == 130
+    assert rp.exit_code_for_signal(None) == 130
+
+    cleanup_ran = False
+
+    async def slow_cli(_args: object) -> int:
+        nonlocal cleanup_ran
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cleanup_ran = True
+            raise
+        return 0
+
+    monkeypatch.setattr(rp, "_run_cli", slow_cli)
+    args = build_parser().parse_args(["--once"])
+
+    # Send real SIGTERM to this process while _run_with_signal_handling is awaiting slow_cli
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.05, os.kill, os.getpid(), signal.SIGTERM)
+    code_term = await rp._run_with_signal_handling(args)
+    assert code_term == 143
+    assert cleanup_ran is True
+
+    # Send real SIGINT to this process -> must return 130
+    cleanup_ran = False
+    loop.call_later(0.05, os.kill, os.getpid(), signal.SIGINT)
+    code_int = await rp._run_with_signal_handling(args)
+    assert code_int == 130
+    assert cleanup_ran is True
+
+
+@pytest.mark.asyncio
+async def test_gemini_unconfigured_visibility_in_preflight_and_monitoring(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    """Verify unconfigured Gemini is clearly surfaced without failing healthy ingestion/detection."""
+    from pathlib import Path
+    from backend.db.health import DatabaseHealthResult
+    from backend.ingestion.monitoring import format_operational_report
+    from backend.scripts import preflight as pf
+
+    repo_root = Path(__file__).resolve().parents[2]
+    watchlist_path = repo_root / "database/seeds/watchlist.json"
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://smip_app:pw@127.0.0.1:5433/smip")
+    monkeypatch.setenv("COINGECKO_API_KEY", "test-cg-key")
+    monkeypatch.setenv("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com")
+    monkeypatch.delenv("GEMINI_API", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    async def fake_wait(_engine: object, **_kwargs: object) -> tuple[DatabaseHealthResult, int]:
+        return DatabaseHealthResult(ok=True, latency_ms=1.2, detail="connected"), 1
+
+    monkeypatch.setattr(pf, "wait_for_database_ready", fake_wait)
+
+    ok, lines = await pf.run_preflight(watchlist_path)
+    joined = "\n".join(lines)
+    assert ok is True  # Gemini is optional; ingestion & detection remain operational
+    assert "ingestion_and_detection: AVAILABLE" in joined
+    assert "automated_reporting:     UNAVAILABLE" in joined
+    assert "test-cg-key" not in joined
+
+    # Monitoring formatter also surfaces reporting unavailability clearly
+    report = OperationalStatusReport(
+        checked_at=T0,
+        freshness=(),
+        endpoint_usage=(),
+        run_health=(),
+        total_raw_responses=5,
+        unlinked_normalized_rows=0,
+        gemini_configured=False,
+        gemini_model="gemini-3.8-flash",
+        auto_reports_enabled=True,
+    )
+    mon_text = "\n".join(format_operational_report(report))
+    assert "reporting_availability: UNAVAILABLE" in mon_text
+    assert "ingestion and intelligence detection are unaffected" in mon_text
+
+
 # ---------------------------------------------------------------------------
 # PostgreSQL integration tests: advisory locks, stale recovery, orchestration
 # ---------------------------------------------------------------------------
@@ -449,22 +639,44 @@ async def test_pg_pipeline_orchestration_partial_failure_skip_and_interruption()
         assert res2.due_jobs == (job_b,)
         assert res2.status == "success"
 
-        # 3. Graceful interruption marks pipeline_runs failed and releases advisory lock
-        with pytest.raises(KeyboardInterrupt):
+        # 3. Graceful SIGTERM-style cancellation (asyncio.CancelledError):
+        #    - Stops subsequent scheduled jobs
+        #    - Finalizes BOTH the active IngestionRun and PipelineRun as 'failed' (zero stuck 'running')
+        #    - Releases the PostgreSQL session advisory lock immediately
+        import asyncio
+
+        after_cancel_ran = False
+
+        async def cancelling_job(_ctx: IngestionContext, _handle: JobRunHandle) -> None:
+            raise asyncio.CancelledError()
+
+        async def job_after_cancel(_ctx: IngestionContext, _handle: JobRunHandle) -> None:
+            nonlocal after_cancel_ran
+            after_cancel_ran = True
+
+        with pytest.raises(asyncio.CancelledError):
             await run_pipeline_once(
                 engine,
                 session_factory,
                 dummy_ctx,
                 pipeline_name=test_pipeline,
-                schedule=(JobScheduleRule(job_name=f"{prefix}_int", interval=timedelta(minutes=1), automatic=True),),
-                job_registry={f"{prefix}_int": ("mock", interrupting_job)},
+                schedule=(
+                    JobScheduleRule(job_name=f"{prefix}_int", interval=timedelta(minutes=1), automatic=True),
+                    JobScheduleRule(job_name=f"{prefix}_after", interval=timedelta(minutes=1), automatic=True),
+                ),
+                job_registry={
+                    f"{prefix}_int": ("mock", cancelling_job),
+                    f"{prefix}_after": ("mock", job_after_cancel),
+                },
                 detect_fn=fake_detect,
                 status_fn=fresh_status,
                 now_fn=lambda: T0 + timedelta(minutes=6),
                 lock_key=TEST_LOCK_KEY,
             )
 
-        # Lock must be released after KeyboardInterrupt
+        assert after_cancel_ran is False
+
+        # Lock must be released immediately after CancelledError
         async with acquire_pipeline_lock(engine, lock_key=TEST_LOCK_KEY) as after_int:
             assert after_int is True
 
@@ -483,6 +695,21 @@ async def test_pg_pipeline_orchestration_partial_failure_skip_and_interruption()
             assert [r.status for r in runs] == ["partial", "success", "failed"]
             assert len(runs[0].metadata_json.get("ingestion_run_ids", [])) == 3
             assert runs[2].metadata_json.get("interrupted") is True
+
+            # Verify the interrupted IngestionRun was finalized as 'failed', NOT left stuck in 'running'
+            int_ing_runs = list(
+                (
+                    await session.execute(
+                        select(IngestionRun).where(IngestionRun.job_name == f"{prefix}_int")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(int_ing_runs) == 1
+            assert int_ing_runs[0].status == "failed"
+            assert int_ing_runs[0].finished_at is not None
+            assert "interrupted" in (int_ing_runs[0].error_message or "").lower()
     finally:
         async with session_factory() as cleanup:
             await cleanup.execute(delete(PipelineRun).where(PipelineRun.pipeline_name == test_pipeline))

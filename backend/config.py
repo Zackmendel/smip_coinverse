@@ -46,6 +46,17 @@ class DatabaseSettings(BaseSettings):
     telegram_private_chat_id: SecretStr | None = None
     telegram_api_base_url: str = "https://api.telegram.org"
     telegram_timeout_seconds: float = 15.0
+    auto_reports_enabled: bool = True
+    auto_reports_max_per_cycle: int = 2
+    auto_reports_max_per_day: int = 6
+    auto_reports_event_cooldown_hours: int = 4
+    auto_reports_max_attempts: int = 2
+    auto_reports_retry_backoff_minutes: int = 60
+    auto_reports_min_evidence_items: int = 2
+
+    @property
+    def gemini_configured(self) -> bool:
+        return bool(self.gemini_api_key and self.gemini_api_key.get_secret_value().strip())
 
     @property
     def telegram_bot_token_configured(self) -> bool:

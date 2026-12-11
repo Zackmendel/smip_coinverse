@@ -1,0 +1,61 @@
+# SMIP Automated Research Pipeline — systemd oneshot service template
+#
+# Deployment customization:
+#   1. Replace `User=smip` / `Group=smip` with your dedicated non-root Linux user.
+#   2. Replace `/opt/smip_coinverse` with your actual deployment directory.
+#   3. The default `/opt/smip_coinverse` deployment works with `ProtectSystem=strict`,
+#      `ProtectHome=yes`, and `PrivateTmp=yes` (read-only access to `.env`, watchlist,
+#      and `.venv`; all application state is persisted in PostgreSQL).
+#      If deploying under `/home/...`, change `ProtectHome=yes` to `ProtectHome=read-only`
+#      so systemd permits read-only access to the deployment directory without disabling
+#      home-directory write protection.
+#   4. Keep all secrets exclusively in `<WorkingDirectory>/.env` (chmod 600, owned by service user).
+#      NEVER place API keys, bot tokens, or database passwords in this unit file.
+
+[Unit]
+Description=SMIP Automated Market Intelligence Pipeline (One-Shot)
+Documentation=file:///opt/smip_coinverse/docs/OPERATIONS.md
+After=network-online.target postgresql.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=smip
+Group=smip
+WorkingDirectory=/opt/smip_coinverse
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+# Invoke the project virtualenv directly so systemd runs deterministically
+# without network or cache side effects. Pydantic Settings loads .env from WorkingDirectory.
+# `--db-wait-timeout` (default 30s) provides a bounded PostgreSQL readiness wait at boot.
+ExecStart=/opt/smip_coinverse/.venv/bin/python -m backend.scripts.run_pipeline --once
+
+# Preserve actual pipeline exit codes (0=ok/locked, 1=failed, 2=partial, 130=SIGINT, 143=SIGTERM)
+# and never enter an automatic restart loop — the next 15-minute timer tick handles recovery.
+Restart=no
+TimeoutStartSec=10min
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=smip-pipeline
+
+# Service hardening (compatible with HTTPS egress and local PostgreSQL TCP access)
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077

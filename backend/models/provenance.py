@@ -112,3 +112,61 @@ class PipelineRun(Base):
     metadata_json: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default="{}"
     )
+
+
+class ReportTriggerClaim(Base):
+    """PostgreSQL-backed idempotency claim and attempt ledger for automated AI report triggers."""
+
+    __tablename__ = "report_trigger_claims"
+    __table_args__ = (
+        CheckConstraint(
+            "trigger_type IN ('scheduled_market', 'scheduled_asset', 'critical_event')",
+            name="trigger_type_valid",
+        ),
+        CheckConstraint(
+            "scope_type IN ('market', 'asset', 'pool')",
+            name="scope_type_valid",
+        ),
+        CheckConstraint(
+            "status IN ('claimed', 'completed', 'failed')",
+            name="status_valid",
+        ),
+        Index("ix_report_trigger_claims_last_attempt", desc("last_attempt_at")),
+        Index(
+            "ix_report_trigger_claims_type_scope_attempt",
+            "trigger_type",
+            "scope_identifier",
+            desc("last_attempt_at"),
+        ),
+        Index("ix_report_trigger_claims_status_pipeline", "status", "pipeline_run_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=func.gen_random_uuid(),
+    )
+    trigger_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    trigger_type: Mapped[str] = mapped_column(Text, nullable=False)
+    scope_type: Mapped[str] = mapped_column(Text, nullable=False)
+    scope_identifier: Mapped[str] = mapped_column(Text, nullable=False)
+    pipeline_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pipeline_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="claimed")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="2")
+    report_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ai_reports.id", ondelete="SET NULL"), nullable=True
+    )
+    claimed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    next_retry_after: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

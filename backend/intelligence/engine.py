@@ -306,13 +306,16 @@ async def run_intelligence_detection(
     # Persist detected events idempotently (ON CONFLICT DO NOTHING)
     events_created = 0
     events_deduplicated = 0
+    created_event_ids: list = []
     all_events = [ev for outcome in outcomes for ev in outcome.events]
     if all_events:
         async with session_factory() as session:
             for ev in all_events:
-                _, created = await insert_intelligence_event_idempotent(session, ev)
+                inserted_id, created = await insert_intelligence_event_idempotent(session, ev)
                 if created:
                     events_created += 1
+                    if inserted_id is not None:
+                        created_event_ids.append(inserted_id)
                 else:
                     events_deduplicated += 1
             await session.commit()
@@ -330,4 +333,5 @@ async def run_intelligence_detection(
         events_deduplicated=events_deduplicated,
         skipped_detectors=skipped,
         errors=tuple(errors),
+        created_event_ids=tuple(created_event_ids),
     )

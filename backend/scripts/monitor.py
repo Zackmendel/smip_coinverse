@@ -20,7 +20,12 @@ async def _run() -> int:
     engine = create_engine_from_settings(settings)
     session_factory = create_session_factory(engine)
     try:
-        report = await collect_operational_status(session_factory)
+        report = await collect_operational_status(
+            session_factory,
+            gemini_configured=settings.gemini_configured,
+            gemini_model=settings.gemini_model,
+            auto_reports_enabled=settings.auto_reports_enabled,
+        )
     finally:
         await engine.dispose()
 

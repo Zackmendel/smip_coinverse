@@ -13,6 +13,7 @@ Core guarantees:
    secrets or sensitive keys are never persisted or printed.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -141,6 +142,17 @@ async def run_ingestion_job(
 
     try:
         await job_fn(ctx, handle)
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        async with ctx.session_factory() as session:
+            await finish_ingestion_run(
+                session,
+                run_id,
+                status="failed",
+                records_written=handle.records_written,
+                error_message="Ingestion job interrupted before completion.",
+            )
+            await session.commit()
+        raise
     except Exception as exc:
         handle.record_error(f"{type(exc).__name__}: {exc}")
 

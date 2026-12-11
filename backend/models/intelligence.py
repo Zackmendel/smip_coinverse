@@ -88,6 +88,12 @@ class AiReport(Base):
         ),
         Index("ix_ai_reports_generated_at", desc("generated_at")),
         Index("ix_ai_reports_status_generated", "status", desc("generated_at")),
+        Index(
+            "uq_ai_reports_trigger_key",
+            "trigger_key",
+            unique=True,
+            postgresql_where=text("trigger_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -107,6 +113,7 @@ class AiReport(Base):
     report_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     model_name: Mapped[str] = mapped_column(Text, nullable=False)
     prompt_version: Mapped[str | None] = mapped_column(Text, nullable=True)
+    trigger_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

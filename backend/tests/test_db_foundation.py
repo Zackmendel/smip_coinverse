@@ -86,6 +86,7 @@ def test_all_17_tables_registered_on_metadata() -> None:
         "report_approvals",
         "report_publications",
         "pipeline_runs",
+        "report_trigger_claims",
     }
     assert set(Base.metadata.tables.keys()) == expected
 
