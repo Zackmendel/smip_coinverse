@@ -279,10 +279,13 @@ export interface AiReportSummary {
   updated_at: string;
 }
 
+export type TelegramDestination = "channel" | "private_chat";
+
 export interface ReportPublication {
   id: string;
   report_id: string;
   channel: string;
+  destination: TelegramDestination | string;
   status: "pending" | "published" | "failed" | string;
   external_ref: string | null;
   published_at: string | null;
@@ -307,6 +310,8 @@ export interface TelegramStatusResponse {
   configured: boolean;
   bot_token_configured: boolean;
   destination_configured: boolean;
+  channel_configured: boolean;
+  private_chat_configured: boolean;
 }
 
 export interface ReportPublishResponse {

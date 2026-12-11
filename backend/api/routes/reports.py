@@ -10,7 +10,7 @@ are implemented.
 from datetime import datetime
 from typing import Literal
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.deps import get_session, validate_utc_query_datetime
@@ -26,6 +26,7 @@ from backend.api.schemas import (
     ReportPublishResponse,
     ReportReviewActionResponse,
     ReportReviewFeedbackRequest,
+    TelegramPublishRequest,
     TelegramStatusResponse,
 )
 from backend.config import DatabaseSettings, get_database_settings
@@ -148,6 +149,8 @@ async def telegram_publishing_status_endpoint(
         configured=cfg.telegram_configured,
         bot_token_configured=cfg.telegram_bot_token_configured,
         destination_configured=cfg.telegram_destination_configured,
+        channel_configured=cfg.telegram_channel_configured,
+        private_chat_configured=cfg.telegram_private_chat_configured,
     )
 
 
@@ -312,18 +315,19 @@ async def reject_report_endpoint(
 @router.post(
     "/{report_id}/publish/telegram",
     response_model=ReportPublishResponse,
-    summary="Publish an approved research report to the configured Telegram channel",
+    summary="Publish an approved or published research report to a Telegram destination",
     description=(
-        "Publishes an `approved` report to the configured Telegram destination over HTTPS, "
-        "records the outcome in `report_publications`, and transitions the report to `published` "
-        "only after Telegram confirms delivery. Local/trusted-network endpoint; authentication "
-        "must be enabled before public deployment."
+        "Publishes an eligible (`approved` or `published`) report to the requested Telegram "
+        "destination (`channel` or `private_chat`) over HTTPS, records the outcome in "
+        "`report_publications`, and transitions `approved` -> `published` upon confirmed delivery. "
+        "Local/trusted-network endpoint; authentication must be enabled before public deployment."
     ),
 )
 async def publish_report_telegram_endpoint(
     report_id: uuid.UUID,
     request: Request,
     response: Response,
+    payload: TelegramPublishRequest = Body(default_factory=TelegramPublishRequest),
 ) -> ReportPublishResponse:
     response.headers["Cache-Control"] = "no-store"
     session_factory = getattr(request.app.state, "session_factory", None)
@@ -338,6 +342,7 @@ async def publish_report_telegram_endpoint(
             session_factory,
             report_id=report_id,
             settings=cfg,
+            destination=payload.destination,
             publisher=publisher,
         )
     except TelegramConfigurationError as exc:

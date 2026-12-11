@@ -7,9 +7,12 @@ timezone-aware UTC datetimes.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Generic, TypeVar
+import re
+from typing import Any, Generic, Literal, TypeVar
 import uuid
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+_LEGACY_TELEGRAM_REF_RE = re.compile(r"^telegram:(-?\d+|@[^:]+):(\d+)$")
 
 T = TypeVar("T")
 
@@ -265,11 +268,21 @@ class ReportPublicationOut(BaseModel):
     id: uuid.UUID
     report_id: uuid.UUID
     channel: str
+    destination: str
     status: str
     external_ref: str | None = None
     published_at: datetime | None = None
     error_message: str | None = None
     created_at: datetime
+
+    @field_validator("external_ref", mode="before")
+    @classmethod
+    def _sanitize_legacy_chat_id(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            match = _LEGACY_TELEGRAM_REF_RE.match(value)
+            if match:
+                return f"telegram:msg:{match.group(2)}"
+        return value
 
 
 class AiReportDetailOut(AiReportSummaryOut):
@@ -284,6 +297,12 @@ class TelegramStatusResponse(BaseModel):
     configured: bool
     bot_token_configured: bool
     destination_configured: bool
+    channel_configured: bool
+    private_chat_configured: bool
+
+
+class TelegramPublishRequest(BaseModel):
+    destination: Literal["channel", "private_chat"] = "channel"
 
 
 class ReportPublishResponse(BaseModel):

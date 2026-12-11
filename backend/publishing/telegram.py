@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import html
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 import httpx
 
 from backend.config import DatabaseSettings
@@ -21,6 +21,7 @@ from backend.models.intelligence import AiReport
 
 logger = logging.getLogger(__name__)
 
+TelegramDestination = Literal["channel", "private_chat"]
 TELEGRAM_MAX_MESSAGE_LENGTH = 4096
 _BOT_URL_TOKEN_RE = re.compile(r"/bot[^/\s]+/")
 
@@ -73,19 +74,22 @@ class TelegramAmbiguousTimeoutError(TelegramPublishError):
 
 @dataclass(frozen=True, slots=True)
 class TelegramSendResult:
+    destination: TelegramDestination
     message_id: int
-    chat_id: str
     sent_at: datetime
 
     @property
     def external_ref(self) -> str:
-        return f"telegram:{self.chat_id}:{self.message_id}"
+        """Return destination-scoped message reference without exposing raw chat IDs."""
+        return f"telegram:{self.destination}:msg:{self.message_id}"
 
 
-def _scrub_secret(text: str, secret: str) -> str:
-    if not secret:
-        return text
-    return text.replace(secret, "[REDACTED]")
+def _scrub_secrets(text: str, secrets: tuple[str, ...]) -> str:
+    cleaned = text
+    for secret in secrets:
+        if secret:
+            cleaned = cleaned.replace(secret, "[REDACTED]")
+    return cleaned
 
 
 def _format_utc(iso_or_dt: Any) -> str:
@@ -176,9 +180,14 @@ class TelegramPublisher:
         self._settings = settings
         self._http_client = http_client
 
-    async def send_message(self, text: str) -> TelegramSendResult:
+    async def send_message(
+        self,
+        text: str,
+        *,
+        destination: TelegramDestination = "channel",
+    ) -> TelegramSendResult:
         try:
-            bot_token, chat_id = self._settings.require_telegram_config()
+            bot_token, chat_id = self._settings.require_telegram_destination_config(destination)
         except ValueError as exc:
             raise TelegramConfigurationError(str(exc)) from exc
 
@@ -194,20 +203,25 @@ class TelegramPublisher:
             "disable_web_page_preview": True,
         }
         timeout = httpx.Timeout(self._settings.telegram_timeout_seconds)
+        secrets = (bot_token, chat_id)
 
         owns_client = self._http_client is None
         client = self._http_client or httpx.AsyncClient(timeout=timeout)
         try:
             response = await client.post(url, json=payload, timeout=timeout)
-        except httpx.TimeoutException as exc:
-            logger.warning("Telegram sendMessage timed out after %.1fs", self._settings.telegram_timeout_seconds)
+        except httpx.TimeoutException:
+            logger.warning(
+                "Telegram sendMessage (%s) timed out after %.1fs",
+                destination,
+                self._settings.telegram_timeout_seconds,
+            )
             raise TelegramAmbiguousTimeoutError(
                 "Telegram request timed out; delivery state is ambiguous. "
-                "Verify the destination channel before retrying."
+                "Verify the destination before retrying."
             ) from None
         except httpx.HTTPError as exc:
-            safe_msg = _scrub_secret(str(exc), bot_token)
-            logger.warning("Telegram sendMessage network error: %s", safe_msg)
+            safe_msg = _scrub_secrets(str(exc), secrets)
+            logger.warning("Telegram sendMessage (%s) network error: %s", destination, safe_msg)
             raise TelegramPublishError(f"Telegram network error: {safe_msg}") from None
         finally:
             if owns_client:
@@ -224,22 +238,21 @@ class TelegramPublisher:
                 if isinstance(body, dict) and body.get("description")
                 else f"HTTP {response.status_code}"
             )
-            safe_desc = _scrub_secret(desc, bot_token)
-            logger.warning("Telegram API rejected sendMessage (status=%s): %s", response.status_code, safe_desc)
+            safe_desc = _scrub_secrets(desc, secrets)
+            logger.warning(
+                "Telegram API rejected sendMessage (%s, status=%s): %s",
+                destination,
+                response.status_code,
+                safe_desc,
+            )
             raise TelegramPublishError(f"Telegram API error ({response.status_code}): {safe_desc}")
 
         result = body.get("result")
         if not isinstance(result, dict) or not isinstance(result.get("message_id"), int):
             raise TelegramPublishError("Telegram API returned success without a valid message_id.")
 
-        returned_chat = result.get("chat")
-        resolved_chat_id = (
-            str(returned_chat["id"])
-            if isinstance(returned_chat, dict) and returned_chat.get("id") is not None
-            else chat_id
-        )
         return TelegramSendResult(
+            destination=destination,
             message_id=result["message_id"],
-            chat_id=resolved_chat_id,
             sent_at=datetime.now(timezone.utc),
         )

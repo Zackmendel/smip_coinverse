@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Literal
 import uuid
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.intelligence import (
@@ -30,18 +31,27 @@ REVIEW_DECISION_TARGET_STATUS: dict[str, str] = {
     "changes_requested": "draft",
     "rejected": "rejected",
 }
-PUBLISH_ALLOWED_FROM: frozenset[str] = frozenset({"approved"})
+PUBLISH_ALLOWED_FROM: frozenset[str] = frozenset({"approved", "published"})
 
 
 class DuplicatePublicationError(ValueError):
     """Raised when an active (pending) or completed (published) publication already exists."""
 
-    def __init__(self, *, report_id: uuid.UUID, channel: str, existing_status: str) -> None:
+    def __init__(
+        self,
+        *,
+        report_id: uuid.UUID,
+        channel: str,
+        destination: str,
+        existing_status: str,
+    ) -> None:
         self.report_id = report_id
         self.channel = channel
+        self.destination = destination
         self.existing_status = existing_status
         super().__init__(
-            f"Report {report_id} already has a '{existing_status}' publication for channel '{channel}'"
+            f"Report {report_id} already has a '{existing_status}' publication for "
+            f"channel '{channel}' ({destination})"
         )
 
 
@@ -285,8 +295,9 @@ async def begin_report_publication(
     *,
     report_id: uuid.UUID,
     channel: str,
+    destination: str = "channel",
 ) -> tuple[AiReport, ReportPublication]:
-    """Row-lock report, verify approved status and absence of active/completed publication, insert pending row."""
+    """Row-lock report, verify eligible status and absence of active/completed publication for destination, insert pending row."""
     report = (
         await session.execute(
             select(AiReport).where(AiReport.id == report_id).with_for_update()
@@ -298,7 +309,7 @@ async def begin_report_publication(
     if report.status not in PUBLISH_ALLOWED_FROM:
         raise InvalidReportTransitionError(
             report_id=report_id,
-            action=f"publish_{channel}",
+            action=f"publish_{channel}_{destination}",
             current_status=report.status,
             allowed_from=PUBLISH_ALLOWED_FROM,
         )
@@ -309,6 +320,7 @@ async def begin_report_publication(
             .where(
                 ReportPublication.report_id == report.id,
                 ReportPublication.channel == channel,
+                ReportPublication.destination == destination,
                 ReportPublication.status.in_(("pending", "published")),
             )
             .limit(1)
@@ -318,16 +330,26 @@ async def begin_report_publication(
         raise DuplicatePublicationError(
             report_id=report.id,
             channel=channel,
+            destination=destination,
             existing_status=existing.status,
         )
 
     publication = ReportPublication(
         report_id=report.id,
         channel=channel,
+        destination=destination,
         status="pending",
     )
     session.add(publication)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise DuplicatePublicationError(
+            report_id=report.id,
+            channel=channel,
+            destination=destination,
+            existing_status="pending_or_published",
+        ) from exc
     return report, publication
 
 

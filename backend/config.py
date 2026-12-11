@@ -43,6 +43,7 @@ class DatabaseSettings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("TELEGRAM_CHANNEL_CHAT_ID", "TELEGRAM_CHAT_ID"),
     )
+    telegram_private_chat_id: SecretStr | None = None
     telegram_api_base_url: str = "https://api.telegram.org"
     telegram_timeout_seconds: float = 15.0
 
@@ -51,24 +52,53 @@ class DatabaseSettings(BaseSettings):
         return bool(self.telegram_bot_token and self.telegram_bot_token.get_secret_value().strip())
 
     @property
-    def telegram_destination_configured(self) -> bool:
+    def telegram_channel_id_configured(self) -> bool:
         return bool(self.telegram_channel_chat_id and self.telegram_channel_chat_id.strip())
 
     @property
-    def telegram_configured(self) -> bool:
-        return self.telegram_bot_token_configured and self.telegram_destination_configured
+    def telegram_private_chat_id_configured(self) -> bool:
+        return bool(
+            self.telegram_private_chat_id and self.telegram_private_chat_id.get_secret_value().strip()
+        )
 
-    def require_telegram_config(self) -> tuple[str, str]:
+    @property
+    def telegram_destination_configured(self) -> bool:
+        return self.telegram_channel_id_configured or self.telegram_private_chat_id_configured
+
+    @property
+    def telegram_channel_configured(self) -> bool:
+        return self.telegram_bot_token_configured and self.telegram_channel_id_configured
+
+    @property
+    def telegram_private_chat_configured(self) -> bool:
+        return self.telegram_bot_token_configured and self.telegram_private_chat_id_configured
+
+    @property
+    def telegram_configured(self) -> bool:
+        return self.telegram_channel_configured or self.telegram_private_chat_configured
+
+    def require_telegram_destination_config(self, destination: str) -> tuple[str, str]:
         if not self.telegram_bot_token_configured:
             raise ValueError("TELEGRAM_BOT_TOKEN is not configured.")
-        if not self.telegram_destination_configured:
-            raise ValueError("TELEGRAM_CHANNEL_CHAT_ID is not configured.")
         assert self.telegram_bot_token is not None
-        assert self.telegram_channel_chat_id is not None
-        return (
-            self.telegram_bot_token.get_secret_value().strip(),
-            self.telegram_channel_chat_id.strip(),
-        )
+        token = self.telegram_bot_token.get_secret_value().strip()
+
+        if destination == "channel":
+            if not self.telegram_channel_id_configured:
+                raise ValueError("TELEGRAM_CHANNEL_CHAT_ID is not configured.")
+            assert self.telegram_channel_chat_id is not None
+            return token, self.telegram_channel_chat_id.strip()
+
+        if destination == "private_chat":
+            if not self.telegram_private_chat_id_configured:
+                raise ValueError("TELEGRAM_PRIVATE_CHAT_ID is not configured.")
+            assert self.telegram_private_chat_id is not None
+            return token, self.telegram_private_chat_id.get_secret_value().strip()
+
+        raise ValueError(f"Unsupported Telegram destination: {destination!r}")
+
+    def require_telegram_config(self) -> tuple[str, str]:
+        return self.require_telegram_destination_config("channel")
 
     def require_gemini_api_key(self) -> str:
         if self.gemini_api_key is None:

@@ -30,6 +30,7 @@ from backend.models.intelligence import (
 from backend.publishing.telegram import (
     TelegramAmbiguousTimeoutError,
     TelegramConfigurationError,
+    TelegramDestination,
     TelegramPublishError,
     TelegramPublisher,
     format_report_for_telegram,
@@ -42,23 +43,25 @@ async def publish_report_to_telegram(
     *,
     report_id: uuid.UUID,
     settings: DatabaseSettings,
+    destination: TelegramDestination = "channel",
     publisher: TelegramPublisher | None = None,
 ) -> tuple[AiReport, ReportPublication, list[ReportEvidence], list[ReportApproval], list[ReportPublication]]:
-    """Publish an approved report to the configured Telegram channel."""
+    """Publish an eligible report to the requested Telegram destination (`channel` or `private_chat`)."""
     try:
-        settings.require_telegram_config()
+        settings.require_telegram_destination_config(destination)
     except ValueError as exc:
         raise TelegramConfigurationError(str(exc)) from exc
 
     active_publisher = publisher or TelegramPublisher(settings)
 
-    # Phase A: Row-lock report, verify eligibility & no duplicate/in-flight publication, persist 'pending'.
+    # Phase A: Row-lock report, verify eligibility & no duplicate/in-flight publication for this destination, persist 'pending'.
     async with session_factory() as session:
         try:
             report, publication = await reports_repo.begin_report_publication(
                 session,
                 report_id=report_id,
                 channel="telegram",
+                destination=destination,
             )
             message_text = format_report_for_telegram(report)
             publication_id = publication.id
@@ -69,7 +72,7 @@ async def publish_report_to_telegram(
 
     # Phase B: External Telegram Bot API call (outside DB lock).
     try:
-        send_result = await active_publisher.send_message(message_text)
+        send_result = await active_publisher.send_message(message_text, destination=destination)
     except TelegramAmbiguousTimeoutError as exc:
         async with session_factory() as session:
             await reports_repo.finalize_report_publication(

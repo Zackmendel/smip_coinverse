@@ -27,6 +27,7 @@ import type {
   ReportReviewActionResponse,
   ReportScope,
   ReportStatus,
+  TelegramDestination,
   TelegramStatusResponse,
   TokenMarketSnapshot,
 } from "@/types/api";
@@ -417,10 +418,11 @@ export async function fetchTelegramPublishingStatus(
 }
 
 export async function publishReportToTelegram(
-  reportId: string
+  reportId: string,
+  destination: TelegramDestination
 ): Promise<ReportPublishResponse> {
   return requestJson<ReportPublishResponse>(
     `/api/v1/reports/${encodeURIComponent(reportId)}/publish/telegram`,
-    { method: "POST" }
+    { method: "POST", body: { destination } }
   );
 }

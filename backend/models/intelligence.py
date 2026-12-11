@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     desc,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -215,7 +216,25 @@ class ReportPublication(Base):
             "status IN ('pending', 'published', 'failed')",
             name="status_valid",
         ),
+        CheckConstraint(
+            "channel <> 'telegram' OR destination IN ('channel', 'private_chat')",
+            name="destination_valid",
+        ),
         Index("ix_report_publications_report_channel", "report_id", "channel"),
+        Index(
+            "ix_report_publications_report_channel_dest",
+            "report_id",
+            "channel",
+            "destination",
+        ),
+        Index(
+            "uq_report_publications_active_target",
+            "report_id",
+            "channel",
+            "destination",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'published')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -227,6 +246,7 @@ class ReportPublication(Base):
         UUID(as_uuid=True), ForeignKey("ai_reports.id", ondelete="CASCADE"), nullable=False
     )
     channel: Mapped[str] = mapped_column(Text, nullable=False)
+    destination: Mapped[str] = mapped_column(Text, nullable=False, server_default="channel")
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
     external_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
