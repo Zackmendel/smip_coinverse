@@ -13,7 +13,12 @@ import uuid
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.intelligence import AiReport, ReportApproval, ReportEvidence
+from backend.models.intelligence import (
+    AiReport,
+    ReportApproval,
+    ReportEvidence,
+    ReportPublication,
+)
 
 ReviewDecision = Literal["approved", "changes_requested", "rejected"]
 
@@ -25,6 +30,19 @@ REVIEW_DECISION_TARGET_STATUS: dict[str, str] = {
     "changes_requested": "draft",
     "rejected": "rejected",
 }
+PUBLISH_ALLOWED_FROM: frozenset[str] = frozenset({"approved"})
+
+
+class DuplicatePublicationError(ValueError):
+    """Raised when an active (pending) or completed (published) publication already exists."""
+
+    def __init__(self, *, report_id: uuid.UUID, channel: str, existing_status: str) -> None:
+        self.report_id = report_id
+        self.channel = channel
+        self.existing_status = existing_status
+        super().__init__(
+            f"Report {report_id} already has a '{existing_status}' publication for channel '{channel}'"
+        )
 
 
 class ReportNotFoundError(LookupError):
@@ -242,3 +260,125 @@ async def record_report_review_decision(
 
     evidence, approvals = await _load_report_evidence_and_approvals(session, report.id)
     return report, approval, evidence, approvals
+
+
+async def list_report_publications(
+    session: AsyncSession,
+    report_id: uuid.UUID,
+) -> list[ReportPublication]:
+    """Return ordered publication attempts for a report (newest first)."""
+    return list(
+        (
+            await session.execute(
+                select(ReportPublication)
+                .where(ReportPublication.report_id == report_id)
+                .order_by(desc(ReportPublication.created_at), desc(ReportPublication.id))
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def begin_report_publication(
+    session: AsyncSession,
+    *,
+    report_id: uuid.UUID,
+    channel: str,
+) -> tuple[AiReport, ReportPublication]:
+    """Row-lock report, verify approved status and absence of active/completed publication, insert pending row."""
+    report = (
+        await session.execute(
+            select(AiReport).where(AiReport.id == report_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if report is None:
+        raise ReportNotFoundError(report_id)
+
+    if report.status not in PUBLISH_ALLOWED_FROM:
+        raise InvalidReportTransitionError(
+            report_id=report_id,
+            action=f"publish_{channel}",
+            current_status=report.status,
+            allowed_from=PUBLISH_ALLOWED_FROM,
+        )
+
+    existing = (
+        await session.execute(
+            select(ReportPublication)
+            .where(
+                ReportPublication.report_id == report.id,
+                ReportPublication.channel == channel,
+                ReportPublication.status.in_(("pending", "published")),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise DuplicatePublicationError(
+            report_id=report.id,
+            channel=channel,
+            existing_status=existing.status,
+        )
+
+    publication = ReportPublication(
+        report_id=report.id,
+        channel=channel,
+        status="pending",
+    )
+    session.add(publication)
+    await session.flush()
+    return report, publication
+
+
+async def finalize_report_publication(
+    session: AsyncSession,
+    *,
+    publication_id: uuid.UUID,
+    report_id: uuid.UUID,
+    status: Literal["pending", "published", "failed"],
+    external_ref: str | None = None,
+    published_at: datetime | None = None,
+    error_message: str | None = None,
+) -> tuple[
+    AiReport,
+    ReportPublication,
+    list[ReportEvidence],
+    list[ReportApproval],
+    list[ReportPublication],
+]:
+    """Update a publication row after external delivery attempt and transition report on success."""
+    report = (
+        await session.execute(
+            select(AiReport).where(AiReport.id == report_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if report is None:
+        raise ReportNotFoundError(report_id)
+
+    publication = (
+        await session.execute(
+            select(ReportPublication)
+            .where(
+                ReportPublication.id == publication_id,
+                ReportPublication.report_id == report_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one()
+
+    publication.status = status
+    if external_ref is not None:
+        publication.external_ref = external_ref
+    if published_at is not None:
+        publication.published_at = published_at
+    publication.error_message = error_message
+
+    if status == "published":
+        report.status = "published"
+        report.updated_at = published_at or datetime.now(timezone.utc)
+
+    await session.flush()
+    evidence, approvals = await _load_report_evidence_and_approvals(session, report.id)
+    publications = await list_report_publications(session, report.id)
+    return report, publication, evidence, approvals, publications

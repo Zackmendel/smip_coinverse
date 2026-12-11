@@ -496,7 +496,7 @@ export function ReportDetail({ reportId }: { reportId: string }) {
       </Card>
 
       {/* Distribution Preparation */}
-      <DistributionPrep report={report} />
+      <DistributionPrep report={report} onReportUpdated={(updated) => setReport(updated)} />
     </div>
   );
 }

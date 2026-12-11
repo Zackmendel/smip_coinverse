@@ -47,6 +47,7 @@ def create_app(
         active_engine = engine or create_engine_from_settings(cfg)
         app.state.engine = active_engine
         app.state.session_factory = create_session_factory(active_engine)
+        app.state.settings = cfg
         try:
             yield
         finally:
@@ -63,6 +64,7 @@ def create_app(
         ),
         lifespan=lifespan,
     )
+    app.state.settings = cfg
 
     app.add_middleware(
         CORSMiddleware,

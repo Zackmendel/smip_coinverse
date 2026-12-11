@@ -259,10 +259,36 @@ class ReportApprovalOut(BaseModel):
     decided_at: datetime
 
 
+class ReportPublicationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    report_id: uuid.UUID
+    channel: str
+    status: str
+    external_ref: str | None = None
+    published_at: datetime | None = None
+    error_message: str | None = None
+    created_at: datetime
+
+
 class AiReportDetailOut(AiReportSummaryOut):
     report_json: dict[str, Any]
     evidence: list[ReportEvidenceOut]
     approvals: list[ReportApprovalOut] = Field(default_factory=list)
+    publications: list[ReportPublicationOut] = Field(default_factory=list)
+
+
+class TelegramStatusResponse(BaseModel):
+    channel: str = "telegram"
+    configured: bool
+    bot_token_configured: bool
+    destination_configured: bool
+
+
+class ReportPublishResponse(BaseModel):
+    report: AiReportDetailOut
+    publication: ReportPublicationOut
 
 
 class ReportApproveRequest(BaseModel):

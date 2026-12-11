@@ -712,7 +712,13 @@ export function ReviewDesk() {
               </Card>
 
               {/* Distribution Prep (unlocked only when approved/published) */}
-              <DistributionPrep report={activeReport} />
+              <DistributionPrep
+                report={activeReport}
+                onReportUpdated={(updated) => {
+                  setSelectedReport(updated);
+                  setRefreshTick((t) => t + 1);
+                }}
+              />
             </>
           ) : null}
         </div>

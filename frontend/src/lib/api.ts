@@ -23,9 +23,11 @@ import type {
   PoolDetailResponse,
   PoolSummary,
   PoolTrade,
+  ReportPublishResponse,
   ReportReviewActionResponse,
   ReportScope,
   ReportStatus,
+  TelegramStatusResponse,
   TokenMarketSnapshot,
 } from "@/types/api";
 
@@ -405,5 +407,20 @@ export async function rejectReport(
         notes: payload.notes,
       },
     }
+  );
+}
+
+export async function fetchTelegramPublishingStatus(
+  signal?: AbortSignal
+): Promise<TelegramStatusResponse> {
+  return requestJson<TelegramStatusResponse>("/api/v1/reports/publishing/telegram/status", signal);
+}
+
+export async function publishReportToTelegram(
+  reportId: string
+): Promise<ReportPublishResponse> {
+  return requestJson<ReportPublishResponse>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}/publish/telegram`,
+    { method: "POST" }
   );
 }

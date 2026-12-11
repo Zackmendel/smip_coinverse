@@ -279,13 +279,37 @@ export interface AiReportSummary {
   updated_at: string;
 }
 
+export interface ReportPublication {
+  id: string;
+  report_id: string;
+  channel: string;
+  status: "pending" | "published" | "failed" | string;
+  external_ref: string | null;
+  published_at: string | null;
+  error_message: string | null;
+  created_at: string;
+}
+
 export interface AiReportDetail extends AiReportSummary {
   report_json: ReportJsonContent;
   evidence: ReportEvidence[];
   approvals: ReportApproval[];
+  publications?: ReportPublication[];
 }
 
 export interface ReportReviewActionResponse {
   report: AiReportDetail;
   approval: ReportApproval | null;
+}
+
+export interface TelegramStatusResponse {
+  channel: string;
+  configured: boolean;
+  bot_token_configured: boolean;
+  destination_configured: boolean;
+}
+
+export interface ReportPublishResponse {
+  report: AiReportDetail;
+  publication: ReportPublication;
 }

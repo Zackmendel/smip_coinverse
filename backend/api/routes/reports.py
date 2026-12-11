@@ -1,16 +1,16 @@
-"""AI research report retrieval and human review/approval workflow endpoints.
+"""AI research report retrieval, human review/approval workflow, and Telegram publishing endpoints.
 
-TODO(security): Approval endpoints currently rely on a temporary client-supplied
-`reviewer` field intended strictly for local / trusted-network development.
-They do NOT authenticate or authorize the caller. Do NOT expose these endpoints
-publicly until real authentication (e.g., Supabase Auth JWT), RBAC reviewer
-roles, CSRF protection, and rate limiting are implemented.
+TODO(security): Approval and Telegram publishing endpoints currently operate in
+local / trusted-network development mode without user authentication or RBAC.
+Do NOT expose these endpoints publicly until full authentication (e.g., Supabase
+Auth JWT), RBAC reviewer/publisher roles, CSRF protection, and rate limiting
+are implemented.
 """
 
 from datetime import datetime
 from typing import Literal
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.deps import get_session, validate_utc_query_datetime
@@ -22,20 +22,41 @@ from backend.api.schemas import (
     ReportApprovalOut,
     ReportApproveRequest,
     ReportEvidenceOut,
+    ReportPublicationOut,
+    ReportPublishResponse,
     ReportReviewActionResponse,
     ReportReviewFeedbackRequest,
+    TelegramStatusResponse,
 )
-from backend.models.intelligence import AiReport, ReportApproval, ReportEvidence
+from backend.config import DatabaseSettings, get_database_settings
+from backend.models.intelligence import (
+    AiReport,
+    ReportApproval,
+    ReportEvidence,
+    ReportPublication,
+)
+from backend.publishing import (
+    TelegramAmbiguousTimeoutError,
+    TelegramConfigurationError,
+    TelegramPublishError,
+    publish_report_to_telegram,
+)
 from backend.repositories import read as read_repo
 from backend.repositories import reports as reports_repo
 
 router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
 
 
+def _get_app_settings(request: Request) -> DatabaseSettings:
+    cfg = getattr(request.app.state, "settings", None)
+    return cfg if isinstance(cfg, DatabaseSettings) else get_database_settings()
+
+
 def _build_report_detail(
     report: AiReport,
     evidence: list[ReportEvidence],
     approvals: list[ReportApproval],
+    publications: list[ReportPublication] | None = None,
 ) -> AiReportDetailOut:
     return AiReportDetailOut(
         id=report.id,
@@ -51,6 +72,7 @@ def _build_report_detail(
         report_json=report.report_json,
         evidence=[ReportEvidenceOut.model_validate(ev) for ev in evidence],
         approvals=[ReportApprovalOut.model_validate(ap) for ap in approvals],
+        publications=[ReportPublicationOut.model_validate(pub) for pub in (publications or [])],
     )
 
 
@@ -107,9 +129,32 @@ async def list_reports_endpoint(
 
 
 @router.get(
+    "/publishing/telegram/status",
+    response_model=TelegramStatusResponse,
+    summary="Check whether backend Telegram publishing configuration is available",
+    description=(
+        "Returns boolean configuration flags only. Never exposes TELEGRAM_BOT_TOKEN "
+        "or destination chat identifiers."
+    ),
+)
+async def telegram_publishing_status_endpoint(
+    request: Request,
+    response: Response,
+) -> TelegramStatusResponse:
+    response.headers["Cache-Control"] = "no-store"
+    cfg = _get_app_settings(request)
+    return TelegramStatusResponse(
+        channel="telegram",
+        configured=cfg.telegram_configured,
+        bot_token_configured=cfg.telegram_bot_token_configured,
+        destination_configured=cfg.telegram_destination_configured,
+    )
+
+
+@router.get(
     "/{report_id}",
     response_model=AiReportDetailOut,
-    summary="Retrieve an individual AI research report, its immutable evidence, and approval history",
+    summary="Retrieve an individual AI research report, its immutable evidence, approval history, and publications",
 )
 async def get_report_detail(
     report_id: uuid.UUID,
@@ -119,7 +164,8 @@ async def get_report_detail(
     if found is None:
         raise HTTPException(status_code=404, detail="Report not found")
     report, evidence, approvals = found
-    return _build_report_detail(report, evidence, approvals)
+    publications = await reports_repo.list_report_publications(session, report.id)
+    return _build_report_detail(report, evidence, approvals, publications)
 
 
 @router.post(
@@ -139,6 +185,7 @@ async def submit_report_for_review_endpoint(
     response.headers["Cache-Control"] = "no-store"
     try:
         report, evidence, approvals = await reports_repo.submit_report_for_review(session, report_id)
+        publications = await reports_repo.list_report_publications(session, report.id)
         await session.commit()
     except reports_repo.ReportNotFoundError as exc:
         await session.rollback()
@@ -147,7 +194,7 @@ async def submit_report_for_review_endpoint(
         await session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return ReportReviewActionResponse(
-        report=_build_report_detail(report, evidence, approvals),
+        report=_build_report_detail(report, evidence, approvals, publications),
         approval=None,
     )
 
@@ -170,6 +217,7 @@ async def _apply_decision(
             reviewer=reviewer,
             notes=notes,
         )
+        publications = await reports_repo.list_report_publications(session, report.id)
         await session.commit()
     except reports_repo.ReportNotFoundError as exc:
         await session.rollback()
@@ -178,7 +226,7 @@ async def _apply_decision(
         await session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return ReportReviewActionResponse(
-        report=_build_report_detail(report, evidence, approvals),
+        report=_build_report_detail(report, evidence, approvals, publications),
         approval=ReportApprovalOut.model_validate(approval),
     )
 
@@ -258,4 +306,52 @@ async def reject_report_endpoint(
         notes=payload.notes,
         response=response,
         session=session,
+    )
+
+
+@router.post(
+    "/{report_id}/publish/telegram",
+    response_model=ReportPublishResponse,
+    summary="Publish an approved research report to the configured Telegram channel",
+    description=(
+        "Publishes an `approved` report to the configured Telegram destination over HTTPS, "
+        "records the outcome in `report_publications`, and transitions the report to `published` "
+        "only after Telegram confirms delivery. Local/trusted-network endpoint; authentication "
+        "must be enabled before public deployment."
+    ),
+)
+async def publish_report_telegram_endpoint(
+    report_id: uuid.UUID,
+    request: Request,
+    response: Response,
+) -> ReportPublishResponse:
+    response.headers["Cache-Control"] = "no-store"
+    session_factory = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        raise HTTPException(status_code=503, detail="Database session factory not initialized")
+
+    cfg = _get_app_settings(request)
+    publisher = getattr(request.app.state, "telegram_publisher", None)
+
+    try:
+        report, publication, evidence, approvals, publications = await publish_report_to_telegram(
+            session_factory,
+            report_id=report_id,
+            settings=cfg,
+            publisher=publisher,
+        )
+    except TelegramConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except reports_repo.ReportNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Report not found") from exc
+    except (reports_repo.InvalidReportTransitionError, reports_repo.DuplicatePublicationError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except TelegramAmbiguousTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except TelegramPublishError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return ReportPublishResponse(
+        report=_build_report_detail(report, evidence, approvals, publications),
+        publication=ReportPublicationOut.model_validate(publication),
     )
