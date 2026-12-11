@@ -1,4 +1,4 @@
-"""Typed schemas and deterministic integrity validators for SMIP AI research reports."""
+"""Typed schemas and deterministic numeric/temporal integrity validators for SMIP AI reports."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,25 +14,92 @@ ReportScope = Literal["market", "asset", "pool"]
 ReportFreshness = Literal["current", "historical_stale"]
 NumericUnit = Literal["usd", "percent", "count", "ratio", "tokens"]
 
-# Explicit Decimal display-rounding tolerances (never converted to float)
-USD_MIN_ABS_TOLERANCE = Decimal("0.01")
-USD_REL_TOLERANCE = Decimal("0.0005")  # 0.05% max display rounding
-PERCENT_ABS_TOLERANCE = Decimal("0.01")  # 2 decimal places
-RATIO_MIN_ABS_TOLERANCE = Decimal("0.0001")
-RATIO_REL_TOLERANCE = Decimal("0.0005")
+# Centralized deterministic mapping of supported evidence fields -> expected unit.
+# Gemini cannot invent fields or override unit compatibility.
+EVIDENCE_FIELD_UNITS: dict[str, NumericUnit] = {
+    # USD fields
+    "aggregated_price_usd": "usd",
+    "aggregated_market_cap_usd": "usd",
+    "aggregated_fdv_usd": "usd",
+    "aggregated_volume_24h_usd": "usd",
+    "pool_base_price_usd": "usd",
+    "pool_quote_price_usd": "usd",
+    "pool_liquidity_usd": "usd",
+    "pool_volume_24h_usd": "usd",
+    "pool_volume_1h_usd": "usd",
+    "open": "usd",
+    "high": "usd",
+    "low": "usd",
+    "close": "usd",
+    "value_usd": "usd",
+    "prior_price_usd": "usd",
+    "current_price_usd": "usd",
+    "baseline_median_volume_usd": "usd",
+    "current_volume_usd": "usd",
+    "prior_liquidity_usd": "usd",
+    "current_liquidity_usd": "usd",
+    "abs_change_usd": "usd",
+    "buy_volume_usd": "usd",
+    "sell_volume_usd": "usd",
+    "total_volume_usd": "usd",
+    # Percentage fields
+    "price_change_24h_pct": "percent",
+    "pct_supply": "percent",
+    "return_pct": "percent",
+    "pct_diff": "percent",
+    "pct_change": "percent",
+    "top_n_pct_supply": "percent",
+    # Exact count fields
+    "buys_24h": "count",
+    "sells_24h": "count",
+    "unique_traders_24h": "count",
+    "rank": "count",
+    "buy_count": "count",
+    "sell_count": "count",
+    "trade_count": "count",
+    "baseline_candle_count": "count",
+    "baseline_trade_count": "count",
+    # Ratio fields
+    "spike_ratio": "ratio",
+    "imbalance": "ratio",
+    "log_return_std": "ratio",
+    "volume_to_median_ratio": "ratio",
+    # Token quantity fields
+    "amount": "tokens",
+    "total_supply": "tokens",
+    "from_token_amount": "tokens",
+    "to_token_amount": "tokens",
+}
 
-_FINANCIAL_LITERAL_PATTERN = re.compile(r"(\$[0-9]|-?[0-9]+(?:\.[0-9]+)?%)")
-_PRESENT_MARKET_PHRASES: tuple[str, ...] = (
-    "currently trading",
-    "is currently",
-    "are currently",
-    "right now",
-    "as of today",
+# Patterns stripped before extracting metric numbers from factual prose
+_ISO_TIMESTAMP_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b"
+)
+_MONTH_DATE_RE = re.compile(
+    r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December|"
+    r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+\d{1,2}(?:,\s*\d{4})?\b",
+    re.IGNORECASE,
+)
+_BASE58_ADDR_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,64}\b")
+_EVIDENCE_ID_RE = re.compile(r"\bEV-\d+\b")
+_TIME_WINDOW_RE = re.compile(
+    r"\b\d+\s*(?:-?\s*(?:hour|hours|hr|hrs|minute|minutes|min|mins|day|days|second|seconds|sec|secs)|[hmd])\b",
+    re.IGNORECASE,
+)
+_TOP_N_RE = re.compile(r"\btop[-\s]+\d+\b", re.IGNORECASE)
+_METRIC_NUMBER_RE = re.compile(r"(?<!\w)(?:\$|USD\s*)?([+-]?\d{1,3}(?:,\d{3})*(?:\.\d+)?|[+-]?\d+(?:\.\d+)?)(?:%|x)?(?!\w)")
+
+_LIVE_MARKET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b(?:is|are)\s+currently\b", re.IGNORECASE),
+    re.compile(r"\bcurrently\s+(?:trading|priced|at|holding|showing|standing)\b", re.IGNORECASE),
+    re.compile(r"\bright\s+now\b", re.IGNORECASE),
+    re.compile(r"\bas\s+of\s+today\b", re.IGNORECASE),
+    re.compile(r"\blive\s+market\s+(?:price|conditions|liquidity)\b", re.IGNORECASE),
 )
 
 
 class ReportValidationError(ValueError):
-    """Raised when a generated AI report fails structural, freshness, or numeric-claim validation."""
+    """Raised when a generated AI report fails structural, freshness, temporal, or numeric-claim validation."""
 
 
 class ReportGenerationError(RuntimeError):
@@ -109,6 +176,7 @@ class NumericClaim(BaseModel):
     unit: NumericUnit
     evidence_id: str = Field(min_length=1)
     evidence_field: str = Field(min_length=1)
+    display_precision: int | None = Field(default=None, ge=0, le=18)
 
     @field_validator("value", mode="before")
     @classmethod
@@ -122,6 +190,15 @@ class NumericClaim(BaseModel):
         if not dec.is_finite():
             raise ValueError(f"Non-finite Decimal value: {raw!r}")
         return dec
+
+    def effective_display_precision(self) -> int:
+        """Return explicit display_precision or infer decimal places from value exponent."""
+        if self.display_precision is not None:
+            return self.display_precision
+        exp = self.value.as_tuple().exponent
+        if not isinstance(exp, int):
+            return 0
+        return max(0, -exp)
 
 
 class ReportObservation(BaseModel):
@@ -175,21 +252,46 @@ def _parse_snapshot_decimal(raw: Any, *, evidence_id: str, field: str) -> Decima
     return dec
 
 
-def _decimal_within_tolerance(claimed: Decimal, expected: Decimal, unit: NumericUnit) -> bool:
-    diff = abs(claimed - expected)
+def max_display_rounding_tolerance(unit: NumericUnit, display_precision: int) -> Decimal:
+    """Return exact half-ULP Decimal rounding tolerance for the given unit and decimal places.
+
+    - count: exact match (0 tolerance; display_precision must be 0)
+    - usd / percent / ratio / tokens: 0.5 * 10^(-display_precision)
+      (e.g., 2 dp -> 0.005, whole dollars 0 dp -> 0.5, 4 dp -> 0.00005)
+    """
     if unit == "count":
-        return diff == Decimal("0")
-    if unit == "percent":
-        return diff <= PERCENT_ABS_TOLERANCE
-    if unit == "usd":
-        tol = max(USD_MIN_ABS_TOLERANCE, abs(expected) * USD_REL_TOLERANCE)
-        return diff <= tol
-    # ratio | tokens
-    tol = max(RATIO_MIN_ABS_TOLERANCE, abs(expected) * RATIO_REL_TOLERANCE)
-    return diff <= tol
+        return Decimal("0")
+    return Decimal("0.5") * (Decimal("10") ** (-display_precision))
 
 
 def _validate_numeric_claim(claim: NumericClaim, items_by_id: dict[str, EvidenceItem]) -> None:
+    if claim.evidence_field not in EVIDENCE_FIELD_UNITS:
+        raise ReportValidationError(
+            f"NumericClaim for {claim.metric!r} references unsupported evidence_field {claim.evidence_field!r}."
+        )
+
+    expected_unit = EVIDENCE_FIELD_UNITS[claim.evidence_field]
+    if claim.unit != expected_unit:
+        raise ReportValidationError(
+            f"NumericClaim unit mismatch for {claim.evidence_field!r}: "
+            f"expected {expected_unit!r}, got {claim.unit!r}."
+        )
+
+    dp = claim.effective_display_precision()
+    if claim.unit == "count":
+        if dp != 0 or claim.value != claim.value.to_integral_value():
+            raise ReportValidationError(
+                f"Count claim for {claim.metric!r} must be an exact integer (display_precision=0), got {claim.value}."
+            )
+    elif claim.display_precision is not None:
+        val_exp = claim.value.as_tuple().exponent
+        actual_dp = max(0, -val_exp) if isinstance(val_exp, int) else 0
+        if actual_dp > claim.display_precision:
+            raise ReportValidationError(
+                f"NumericClaim value {claim.value} has {actual_dp} decimal places, "
+                f"exceeding declared display_precision={claim.display_precision}."
+            )
+
     item = items_by_id.get(claim.evidence_id)
     if item is None:
         raise ReportValidationError(
@@ -200,23 +302,67 @@ def _validate_numeric_claim(claim: NumericClaim, items_by_id: dict[str, Evidence
             f"NumericClaim for {claim.metric!r} references missing field {claim.evidence_field!r} "
             f"on evidence {claim.evidence_id!r}."
         )
+
     expected = _parse_snapshot_decimal(
         item.snapshot[claim.evidence_field],
         evidence_id=claim.evidence_id,
         field=claim.evidence_field,
     )
-    if not _decimal_within_tolerance(claim.value, expected, claim.unit):
+    tol = max_display_rounding_tolerance(claim.unit, dp)
+    if abs(claim.value - expected) > tol:
         raise ReportValidationError(
-            f"NumericClaim mismatch for {claim.metric!r} ({claim.unit}) on {claim.evidence_id}.{claim.evidence_field}: "
-            f"claimed {claim.value} vs. evidence {expected}."
+            f"NumericClaim mismatch for {claim.metric!r} ({claim.unit}, dp={dp}, tol={tol}) "
+            f"on {claim.evidence_id}.{claim.evidence_field}: claimed {claim.value} vs. evidence {expected}."
         )
+
+
+def extract_statement_numbers(statement: str) -> list[Decimal]:
+    """Extract numeric metric literals from factual prose after stripping dates, addresses, IDs, and time windows."""
+    cleaned = _ISO_TIMESTAMP_RE.sub(" ", statement)
+    cleaned = _MONTH_DATE_RE.sub(" ", cleaned)
+    cleaned = _BASE58_ADDR_RE.sub(" ", cleaned)
+    cleaned = _EVIDENCE_ID_RE.sub(" ", cleaned)
+    cleaned = _TIME_WINDOW_RE.sub(" ", cleaned)
+    cleaned = _TOP_N_RE.sub(" ", cleaned)
+
+    extracted: list[Decimal] = []
+    for match in _METRIC_NUMBER_RE.finditer(cleaned):
+        raw_num = match.group(1).replace(",", "")
+        try:
+            dec = Decimal(raw_num)
+        except InvalidOperation:
+            continue
+        if dec.is_finite():
+            extracted.append(dec)
+    return extracted
+
+
+def _validate_statement_claim_alignment(obs: ReportObservation) -> None:
+    """Ensure every metric number in a factual statement matches a validated NumericClaim (and vice versa)."""
+    if obs.classification != "fact":
+        return
+
+    stmt_numbers = extract_statement_numbers(obs.statement)
+    if stmt_numbers and not obs.numeric_claims:
+        raise ReportValidationError(
+            f"Factual observation contains numeric values {[str(n) for n in stmt_numbers]} "
+            f"without structured numeric_claims: {obs.statement!r}"
+        )
+
+    claim_values = [c.value for c in obs.numeric_claims]
+    for num in stmt_numbers:
+        if not any(num == cv or abs(num) == abs(cv) for cv in claim_values):
+            raise ReportValidationError(
+                f"Factual statement contains numeric value {num} not matching any validated "
+                f"NumericClaim ({[str(cv) for cv in claim_values]}): {obs.statement!r}"
+            )
 
 
 def validate_report_against_evidence(
     report: GeneratedReportContent,
     package: EvidencePackage,
 ) -> list[str]:
-    """Deterministically validate scope, freshness rules, evidence IDs, and structured numeric claims.
+    """Deterministically validate scope, temporal integrity, evidence IDs, units, and numeric claims.
 
     Returns the deduplicated sorted list of cited evidence IDs.
     """
@@ -231,16 +377,31 @@ def validate_report_against_evidence(
             f"evidence freshness {package.report_freshness!r}."
         )
 
-    # Freshness & stale-evidence guardrails
+    # Temporal window consistency for as_of
+    if package.earliest_evidence_at is not None and package.latest_evidence_at is not None:
+        if report.as_of < package.earliest_evidence_at or report.as_of > package.latest_evidence_at:
+            raise ReportValidationError(
+                f"Report as_of ({report.as_of.isoformat()}) is outside the evidence observation "
+                f"window [{package.earliest_evidence_at.isoformat()}, {package.latest_evidence_at.isoformat()}]."
+            )
+        if report.as_of != package.latest_evidence_at:
+            raise ReportValidationError(
+                f"Report as_of ({report.as_of.isoformat()}) must match latest evidence timestamp "
+                f"({package.latest_evidence_at.isoformat()})."
+            )
+
+    # Stale-evidence temporal guardrails
     if package.report_freshness == "historical_stale":
         if report.confidence != "low":
             raise ReportValidationError(
                 f"Historically stale reports must have confidence='low', got {report.confidence!r}."
             )
-        if package.latest_evidence_at is not None and report.as_of > package.latest_evidence_at:
+        if not any(
+            any(word in lim.lower() for word in ("stale", "historical", "sla", "outdated"))
+            for lim in report.limitations
+        ):
             raise ReportValidationError(
-                f"Stale report as_of ({report.as_of.isoformat()}) cannot be newer than "
-                f"latest evidence timestamp ({package.latest_evidence_at.isoformat()})."
+                "Historically stale report must include an explicit freshness/staleness disclosure in limitations."
             )
         texts_to_check = [report.executive_summary, report.market_conditions]
         for section in (
@@ -250,12 +411,13 @@ def validate_report_against_evidence(
             report.intelligence_events,
         ):
             texts_to_check.extend(obs.statement for obs in section)
-        combined_lower = " ".join(texts_to_check).lower()
-        for phrase in _PRESENT_MARKET_PHRASES:
-            if phrase in combined_lower:
+        combined = " ".join(texts_to_check)
+        for pattern in _LIVE_MARKET_PATTERNS:
+            m = pattern.search(combined)
+            if m is not None:
                 raise ReportValidationError(
-                    f"Historically stale report must not present stale observations as current "
-                    f"(found phrase {phrase!r})."
+                    f"Historically stale report must not present historical observations as live "
+                    f"market conditions (matched {m.group(0)!r})."
                 )
 
     items_by_id = {item.evidence_id: item for item in package.items}
@@ -277,13 +439,7 @@ def validate_report_against_evidence(
                         f"observation.evidence_ids ({obs.evidence_ids})."
                     )
                 _validate_numeric_claim(claim, items_by_id)
-
-            if obs.classification == "fact" and _FINANCIAL_LITERAL_PATTERN.search(obs.statement):
-                if not obs.numeric_claims:
-                    raise ReportValidationError(
-                        f"Factual observation stating financial figures must include structured "
-                        f"numeric_claims for deterministic validation: {obs.statement!r}"
-                    )
+            _validate_statement_claim_alignment(obs)
 
     unknown = sorted(cited - supplied)
     if unknown:

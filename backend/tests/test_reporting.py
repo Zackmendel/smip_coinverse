@@ -14,6 +14,7 @@ from backend.db.session import create_engine_from_url, create_session_factory
 from backend.main import create_app
 from backend.models.intelligence import ReportApproval, ReportEvidence, ReportPublication
 from backend.reporting import (
+    EVIDENCE_FIELD_UNITS,
     PROMPT_VERSION,
     EvidenceItem,
     EvidencePackage,
@@ -22,11 +23,14 @@ from backend.reporting import (
     NumericClaim,
     ReportGenerationError,
     ReportValidationError,
+    extract_statement_numbers,
     generate_and_persist_report,
+    max_display_rounding_tolerance,
     parse_and_validate_report_json,
     select_evidence_package,
     validate_report_against_evidence,
 )
+from backend.reporting.evidence_selector import _EvidenceBuilder
 
 SOL_MINT = "So11111111111111111111111111111111111111112"
 SOL_USDC_POOL = "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2"
@@ -84,7 +88,11 @@ def _sample_report_dict(
             }
         ],
         "intelligence_events": [],
-        "limitations": ["Limited historical window; wallet-owner concentration unavailable."],
+        "limitations": (
+            ["Data is stale (historical snapshot only); wallet-owner concentration unavailable."]
+            if report_freshness == "historical_stale"
+            else ["Limited historical window; wallet-owner concentration unavailable."]
+        ),
         "confidence": confidence,
         "evidence_references": ids,
     }
@@ -215,7 +223,7 @@ def test_stale_report_enforces_low_confidence_as_of_and_blocks_present_tense() -
             as_of=T0 + timedelta(hours=2),
         )
     )
-    with pytest.raises(ReportValidationError, match="cannot be newer than latest evidence"):
+    with pytest.raises(ReportValidationError, match="outside the evidence observation window"):
         validate_report_against_evidence(future_as_of, stale_pkg)
 
     # 4. Present-market framing on stale evidence -> rejected
@@ -226,7 +234,7 @@ def test_stale_report_enforces_low_confidence_as_of_and_blocks_present_tense() -
             executive_summary="SOL is currently trading at $62.42 with strong momentum.",
         )
     )
-    with pytest.raises(ReportValidationError, match="currently trading"):
+    with pytest.raises(ReportValidationError, match="live market conditions"):
         validate_report_against_evidence(present_tense, stale_pkg)
 
     # 5. Properly framed historical_stale report with confidence='low' -> passes
@@ -289,7 +297,7 @@ def test_numeric_claims_reject_inaccurate_values_percentages_wrong_fields_and_fl
     with pytest.raises(ReportValidationError, match="NumericClaim mismatch"):
         validate_report_against_evidence(bad_pct, pkg)
 
-    # 4. Wrong evidence_field (even if value exists on another field) -> rejected
+    # 4. Wrong evidence_field (unsupported field) -> rejected
     wrong_field = GeneratedReportContent.model_validate(
         _sample_report_dict(
             numeric_claims=[
@@ -297,7 +305,7 @@ def test_numeric_claims_reject_inaccurate_values_percentages_wrong_fields_and_fl
             ]
         )
     )
-    with pytest.raises(ReportValidationError, match="missing field 'nonexistent_field'"):
+    with pytest.raises(ReportValidationError, match="unsupported evidence_field 'nonexistent_field'"):
         validate_report_against_evidence(wrong_field, pkg)
 
     # 5. Factual statement citing $62.42 without structured numeric_claims -> rejected
@@ -307,8 +315,159 @@ def test_numeric_claims_reject_inaccurate_values_percentages_wrong_fields_and_fl
             numeric_claims=[],
         )
     )
-    with pytest.raises(ReportValidationError, match="must include structured numeric_claims"):
+    with pytest.raises(ReportValidationError, match="without structured numeric_claims"):
         validate_report_against_evidence(missing_claims, pkg)
+
+
+def test_step_3_2_2_exact_display_rounding_tolerances_and_units() -> None:
+    assert max_display_rounding_tolerance("usd", 2) == Decimal("0.005")
+    assert max_display_rounding_tolerance("usd", 0) == Decimal("0.5")
+    assert max_display_rounding_tolerance("percent", 2) == Decimal("0.005")
+    assert max_display_rounding_tolerance("count", 0) == Decimal("0")
+    assert EVIDENCE_FIELD_UNITS["aggregated_price_usd"] == "usd"
+    assert EVIDENCE_FIELD_UNITS["pool_liquidity_usd"] == "usd"
+    assert EVIDENCE_FIELD_UNITS["price_change_24h_pct"] == "percent"
+    assert EVIDENCE_FIELD_UNITS["buys_24h"] == "count"
+
+    pkg = _sample_package(report_freshness="current")
+
+    # Excessive USD rounding at 2 dp: 9860311.30 vs 9860311.294 (diff=0.006 > 0.005) -> REJECTED
+    bad_usd_2dp = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            evidence_ids=["EV-002"],
+            statement="Raydium pool liquidity was $9,860,311.30.",
+            numeric_claims=[
+                {"metric": "liq", "value": "9860311.30", "unit": "usd", "evidence_id": "EV-002", "evidence_field": "pool_liquidity_usd", "display_precision": 2}
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="NumericClaim mismatch"):
+        validate_report_against_evidence(bad_usd_2dp, pkg)
+
+    # Whole-dollar USD rounding: 9860311 vs 9860311.294 (diff=0.294 <= 0.5) -> ACCEPTED
+    ok_usd_0dp = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            evidence_ids=["EV-002"],
+            statement="Raydium pool liquidity was $9,860,311.",
+            numeric_claims=[
+                {"metric": "liq", "value": "9860311", "unit": "usd", "evidence_id": "EV-002", "evidence_field": "pool_liquidity_usd", "display_precision": 0}
+            ],
+        )
+    )
+    assert validate_report_against_evidence(ok_usd_0dp, pkg) == ["EV-002"]
+
+    # Whole-dollar USD off by > 0.5: 9860312 vs 9860311.294 (diff=0.706 > 0.5) -> REJECTED
+    bad_usd_0dp = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            evidence_ids=["EV-002"],
+            statement="Raydium pool liquidity was $9,860,312.",
+            numeric_claims=[
+                {"metric": "liq", "value": "9860312", "unit": "usd", "evidence_id": "EV-002", "evidence_field": "pool_liquidity_usd", "display_precision": 0}
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="NumericClaim mismatch"):
+        validate_report_against_evidence(bad_usd_0dp, pkg)
+
+    # Percentage boundary at 2 dp: 4.06 vs 4.06576 (diff=0.00576 > 0.005) -> REJECTED
+    bad_pct_boundary = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            evidence_ids=["EV-001"],
+            statement="SOL 24-hour change was 4.06%.",
+            numeric_claims=[
+                {"metric": "pct", "value": "4.06", "unit": "percent", "evidence_id": "EV-001", "evidence_field": "price_change_24h_pct", "display_precision": 2}
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="NumericClaim mismatch"):
+        validate_report_against_evidence(bad_pct_boundary, pkg)
+
+    # Incorrect unit for valid evidence field -> REJECTED
+    wrong_unit = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            evidence_ids=["EV-001"],
+            statement="SOL price was 62.42%.",
+            numeric_claims=[
+                {"metric": "p", "value": "62.42", "unit": "percent", "evidence_id": "EV-001", "evidence_field": "aggregated_price_usd"}
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="unit mismatch"):
+        validate_report_against_evidence(wrong_unit, pkg)
+
+
+def test_step_3_2_2_statement_contradiction_unstructured_counts_and_temporal_integrity() -> None:
+    pkg = _sample_package(report_freshness="current")
+
+    # 1. Numeric prose contradicting a valid NumericClaim -> REJECTED
+    contradicting = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            evidence_ids=["EV-001"],
+            statement="SOL aggregated price was $99.99 in the snapshot.",
+            numeric_claims=[
+                {"metric": "p", "value": "62.42", "unit": "usd", "evidence_id": "EV-001", "evidence_field": "aggregated_price_usd"}
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="not matching any validated NumericClaim"):
+        validate_report_against_evidence(contradicting, pkg)
+
+    # 2. Unstructured factual count/ratio without numeric_claims -> REJECTED
+    unstructured_count = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            evidence_ids=["EV-002"],
+            statement="Raydium recorded 17,711 buys over 24 hours.",
+            numeric_claims=[],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="without structured numeric_claims"):
+        validate_report_against_evidence(unstructured_count, pkg)
+
+    # 3. Incorrect as_of outside evidence window -> REJECTED
+    bad_as_of = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            report_freshness="current",
+            as_of=T0 - timedelta(hours=1),
+        )
+    )
+    with pytest.raises(ReportValidationError, match="outside the evidence observation window"):
+        validate_report_against_evidence(bad_as_of, pkg)
+
+    # 4. Mixed fresh + stale evidence MUST classify as historical_stale (never current)
+    builder = _EvidenceBuilder(checked_at=T0)
+    builder.add(
+        evidence_type="news_item",
+        source="coingecko",
+        record_id="1",
+        observed_at=T0 - timedelta(minutes=5),
+        ingested_at=T0,
+        ingestion_run_id=None,
+        raw_api_response_id=1,
+        snapshot={"title": "Recent news"},
+    )
+    builder.check_freshness("news_items", T0 - timedelta(minutes=5), "news")
+    builder.add(
+        evidence_type="token_market_snapshot",
+        source="coingecko",
+        record_id="2",
+        observed_at=T0 - timedelta(hours=10),
+        ingested_at=T0,
+        ingestion_run_id=None,
+        raw_api_response_id=2,
+        snapshot={"aggregated_price_usd": "62.42"},
+    )
+    builder.check_freshness("token_market_snapshots", T0 - timedelta(hours=10), "market")
+    mixed_pkg = builder.build_package(scope="market", subject_label="Mixed", asset_id=None, pool_id=None)
+    assert mixed_pkg.report_freshness == "historical_stale"
+    assert mixed_pkg.earliest_evidence_at == T0 - timedelta(hours=10)
+    assert mixed_pkg.latest_evidence_at == T0 - timedelta(minutes=5)
+
+    # 5. Stale report missing staleness disclosure in limitations -> REJECTED
+    stale_pkg = _sample_package(report_freshness="historical_stale")
+    no_stale_lim = _sample_report_dict(report_freshness="historical_stale", confidence="low")
+    no_stale_lim["limitations"] = ["Only two tokens tracked."]
+    with pytest.raises(ReportValidationError, match="freshness/staleness disclosure"):
+        validate_report_against_evidence(GeneratedReportContent.model_validate(no_stale_lim), stale_pkg)
 
 
 def test_parse_and_validate_report_json_and_unknown_ids() -> None:

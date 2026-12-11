@@ -5,6 +5,7 @@ from backend.reporting.gemini_client import (
     parse_and_validate_report_json,
 )
 from backend.reporting.schemas import (
+    EVIDENCE_FIELD_UNITS,
     EvidenceItem,
     EvidencePackage,
     GeneratedReportContent,
@@ -14,6 +15,8 @@ from backend.reporting.schemas import (
     ReportObservation,
     ReportScope,
     ReportValidationError,
+    extract_statement_numbers,
+    max_display_rounding_tolerance,
     validate_report_against_evidence,
 )
 from backend.reporting.service import PersistedReportResult, generate_and_persist_report

@@ -9,7 +9,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Generic, TypeVar
 import uuid
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 T = TypeVar("T")
 
@@ -248,7 +248,78 @@ class AiReportSummaryOut(BaseModel):
     updated_at: datetime
 
 
+class ReportApprovalOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    report_id: uuid.UUID
+    reviewer: str
+    decision: str
+    notes: str | None = None
+    decided_at: datetime
+
+
 class AiReportDetailOut(AiReportSummaryOut):
     report_json: dict[str, Any]
     evidence: list[ReportEvidenceOut]
+    approvals: list[ReportApprovalOut] = Field(default_factory=list)
+
+
+class ReportApproveRequest(BaseModel):
+    """Temporary local/trusted-network reviewer payload for approving a report.
+
+    NOTE: `reviewer` is a client-supplied local identifier, NOT authenticated identity.
+    """
+
+    reviewer: str = Field(min_length=1, max_length=128)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("reviewer")
+    @classmethod
+    def _strip_reviewer(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("reviewer must not be blank")
+        return cleaned
+
+    @field_validator("notes")
+    @classmethod
+    def _strip_optional_notes(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
+
+
+class ReportReviewFeedbackRequest(BaseModel):
+    """Temporary local/trusted-network reviewer payload requiring non-empty notes.
+
+    Used for `request-changes` and `reject` so every non-approval decision
+    preserves an explicit rationale in `report_approvals`.
+    NOTE: `reviewer` is a client-supplied local identifier, NOT authenticated identity.
+    """
+
+    reviewer: str = Field(min_length=1, max_length=128)
+    notes: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reviewer")
+    @classmethod
+    def _strip_reviewer(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("reviewer must not be blank")
+        return cleaned
+
+    @field_validator("notes")
+    @classmethod
+    def _strip_required_notes(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("notes must not be blank")
+        return cleaned
+
+
+class ReportReviewActionResponse(BaseModel):
+    report: AiReportDetailOut
+    approval: ReportApprovalOut | None = None
 

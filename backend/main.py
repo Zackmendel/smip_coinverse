@@ -1,11 +1,13 @@
-"""FastAPI application factory for SMIP read-only REST API.
+"""FastAPI application factory for SMIP REST API.
 
 Local dev server (loopback-only):
     uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 
-TODO(security): Step 3.1 exposes public-good read-only GET endpoints only.
-Add API authentication (e.g., Supabase Auth JWT verification) and rate limiting
-before introducing user-scoped or mutating endpoints in later steps.
+TODO(security): Step 3.3 adds local/trusted-network report review endpoints
+(`POST /api/v1/reports/{report_id}/...`) using a temporary client-supplied
+`reviewer` field. Do NOT expose this API publicly until full authentication
+(e.g., Supabase Auth JWT verification), RBAC reviewer roles, CSRF protection,
+and rate limiting are implemented.
 """
 
 from collections.abc import AsyncIterator
@@ -66,7 +68,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
         allow_credentials=False,
-        allow_methods=["GET", "OPTIONS"],
+        allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Accept", "Content-Type"],
     )
 
@@ -76,7 +78,9 @@ def create_app(
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        if request.url.path.startswith("/api/v1/") and response.status_code == 200:
+        if request.method != "GET":
+            response.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/api/v1/") and response.status_code == 200:
             response.headers.setdefault("Cache-Control", "public, max-age=30, stale-while-revalidate=60")
         return response
 

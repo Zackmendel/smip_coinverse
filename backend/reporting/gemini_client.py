@@ -19,7 +19,7 @@ from backend.reporting.schemas import (
     ReportGenerationError,
 )
 
-PROMPT_VERSION = "smip-report-v1.1"
+PROMPT_VERSION = "smip-report-v1.2"
 
 SYSTEM_INSTRUCTION = """You are SMIP's evidence-backed Solana market research analyst.
 
@@ -57,8 +57,9 @@ _NUMERIC_CLAIM_SCHEMA: dict[str, Any] = {
         "unit": {"type": "STRING", "enum": ["usd", "percent", "count", "ratio", "tokens"]},
         "evidence_id": {"type": "STRING"},
         "evidence_field": {"type": "STRING"},
+        "display_precision": {"type": "INTEGER"},
     },
-    "required": ["metric", "value", "unit", "evidence_id", "evidence_field"],
+    "required": ["metric", "value", "unit", "evidence_id", "evidence_field", "display_precision"],
 }
 
 _OBSERVATION_SCHEMA: dict[str, Any] = {
