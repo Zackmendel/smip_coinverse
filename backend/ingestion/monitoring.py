@@ -42,6 +42,17 @@ class RunHealthRow:
 
 
 @dataclass(frozen=True, slots=True)
+class PipelineHealthRow:
+    pipeline_name: str
+    total_runs: int
+    success_runs: int
+    partial_runs: int
+    failed_runs: int
+    running_runs: int
+    last_completed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class OperationalStatusReport:
     checked_at: datetime
     freshness: tuple[TableFreshnessRow, ...]
@@ -49,6 +60,7 @@ class OperationalStatusReport:
     run_health: tuple[RunHealthRow, ...]
     total_raw_responses: int
     unlinked_normalized_rows: int
+    pipeline_health: tuple[PipelineHealthRow, ...] = ()
 
 
 # Default freshness SLAs in minutes per observation table
@@ -175,6 +187,35 @@ async def collect_operational_status(
                 )
             )
 
+        pipeline_rows: list[PipelineHealthRow] = []
+        pipeline_result = (
+            await session.execute(
+                text(
+                    "SELECT pipeline_name, COUNT(*) AS total, "
+                    "SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN status = 'partial' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), "
+                    "MAX(completed_at) "
+                    "FROM pipeline_runs "
+                    "GROUP BY pipeline_name "
+                    "ORDER BY pipeline_name"
+                )
+            )
+        ).all()
+        for r in pipeline_result:
+            pipeline_rows.append(
+                PipelineHealthRow(
+                    pipeline_name=str(r[0]),
+                    total_runs=int(r[1]),
+                    success_runs=int(r[2]),
+                    partial_runs=int(r[3]),
+                    failed_runs=int(r[4]),
+                    running_runs=int(r[5]),
+                    last_completed_at=r[6],
+                )
+            )
+
     return OperationalStatusReport(
         checked_at=now,
         freshness=tuple(freshness_rows),
@@ -182,6 +223,7 @@ async def collect_operational_status(
         run_health=tuple(run_rows),
         total_raw_responses=total_raw,
         unlinked_normalized_rows=unlinked_total,
+        pipeline_health=tuple(pipeline_rows),
     )
 
 
@@ -215,4 +257,17 @@ def format_operational_report(report: OperationalStatusReport) -> list[str]:
             f"    - {r.job_name}: total={r.total_runs} ok={r.success_runs} "
             f"partial={r.partial_runs} failed={r.failed_runs} stuck_running={r.running_runs}"
         )
+
+    lines.append("")
+    lines.append("  Pipeline Run Health:")
+    if not report.pipeline_health:
+        lines.append("    - (no pipeline runs recorded yet)")
+    else:
+        for p in report.pipeline_health:
+            last_done = p.last_completed_at.isoformat() if p.last_completed_at else "n/a"
+            lines.append(
+                f"    - {p.pipeline_name}: total={p.total_runs} ok={p.success_runs} "
+                f"partial={p.partial_runs} failed={p.failed_runs} running={p.running_runs} "
+                f"last_completed={last_done}"
+            )
     return lines

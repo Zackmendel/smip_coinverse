@@ -12,7 +12,7 @@ from backend.models.onchain import (
     PoolTrade,
     TokenHolderSnapshot,
 )
-from backend.models.provenance import IngestionRun, RawApiResponse
+from backend.models.provenance import IngestionRun, PipelineRun, RawApiResponse
 from backend.models.registry import Asset, Dex, Pool, TokenPool
 from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
 
@@ -23,6 +23,7 @@ __all__ = [
     "Pool",
     "TokenPool",
     "IngestionRun",
+    "PipelineRun",
     "RawApiResponse",
     "TokenMarketSnapshot",
     "PoolSnapshot",

@@ -126,12 +126,16 @@ async def run_ingestion_job(
     job_name: str,
     source: str,
     job_fn: JobCallable,
+    on_run_started: Callable[[uuid.UUID], Awaitable[None]] | None = None,
 ) -> JobExecutionSummary:
     """Execute a single ingestion job with guaranteed IngestionRun lifecycle tracking."""
     async with ctx.session_factory() as session:
         run = await start_ingestion_run(session, job_name=job_name, source=source)
         run_id = run.id
         await session.commit()
+
+    if on_run_started is not None:
+        await on_run_started(run_id)
 
     handle = JobRunHandle(ctx, run_id=run_id, source=source)
 
