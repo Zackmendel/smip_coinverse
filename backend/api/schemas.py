@@ -471,3 +471,137 @@ class PoolCoverageResponse(BaseModel):
     is_exhaustive: bool
     coverage_note: str
 
+
+# --- V2.4 Editorial Homepage & Readiness Envelope Schemas ---
+
+EditorialSectionStatus = Literal["available", "empty", "stale", "unavailable", "not_implemented"]
+
+
+class EditorialRelatedReportLinkOut(BaseModel):
+    report_id: uuid.UUID | None = None
+    slug: str | None = None
+    title: str | None = None
+    report_type: str | None = None
+
+
+class EditorialReportCardOut(BaseModel):
+    id: uuid.UUID
+    slug: str | None = None
+    report_type: str
+    scope_type: str
+    title: str
+    executive_summary: str | None = None
+    confidence: str | None = None
+    report_freshness: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+    coverage_start_at: datetime | None = None
+    coverage_end_at: datetime | None = None
+    published_at: datetime | None = None
+    generated_at: datetime
+    version: int = 1
+    related_reports: list[EditorialRelatedReportLinkOut] = Field(default_factory=list)
+
+
+class EditorialMarketMoverItemOut(BaseModel):
+    asset_id: uuid.UUID
+    mint_address: str
+    symbol: str | None = None
+    name: str | None = None
+    aggregated_price_usd: Decimal | None = None
+    price_change_24h_pct: Decimal | None = None
+    aggregated_volume_24h_usd: Decimal | None = None
+    observed_at: datetime
+    source: str
+
+
+class EditorialMarketMoversDataOut(BaseModel):
+    items: list[EditorialMarketMoverItemOut]
+    latest_report_slug: str | None = None
+    latest_report_title: str | None = None
+
+
+class EditorialEventItemOut(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    severity: str
+    significance_tier: str | None = None
+    significance_score: Decimal | None = None
+    title: str
+    summary: str | None = None
+    detected_at: datetime
+
+
+class EditorialEventSectionDataOut(BaseModel):
+    events: list[EditorialEventItemOut]
+    latest_report_slug: str | None = None
+    latest_report_title: str | None = None
+
+
+class EditorialEmergingPoolItemOut(BaseModel):
+    pool_id: uuid.UUID
+    pool_address: str
+    name: str | None = None
+    dex_name: str | None = None
+    monitoring_status: str
+    monitoring_tier: int | None = None
+    discovery_source: str
+    discovered_at: datetime
+    pool_liquidity_usd: Decimal | None = None
+    pool_volume_24h_usd: Decimal | None = None
+
+
+class EditorialEmergingTokensDataOut(BaseModel):
+    pools: list[EditorialEmergingPoolItemOut]
+    latest_report_slug: str | None = None
+    latest_report_title: str | None = None
+
+
+class EditorialNewsItemOut(BaseModel):
+    id: int
+    url: str
+    title: str
+    source_name: str | None = None
+    published_at: datetime | None = None
+    source: str
+    ingested_at: datetime
+
+
+class EditorialCompactMarketSnapshotDataOut(BaseModel):
+    sol_price_usd: Decimal | None = None
+    sol_price_change_24h_pct: Decimal | None = None
+    sol_market_cap_usd: Decimal | None = None
+    sol_volume_24h_usd: Decimal | None = None
+    tracked_assets_count: int
+    breadth_advancing: int
+    breadth_declining: int
+    breadth_unchanged: int
+    monitored_pools_count: int
+    eligible_pools_count: int
+    probation_pools_count: int
+    discovered_pools_count: int
+    is_exhaustive_coverage: bool
+
+
+class EditorialSectionEnvelope(BaseModel, Generic[T]):
+    section_status: EditorialSectionStatus
+    data: T | None = None
+    as_of: datetime | None = None
+    freshness_sla_minutes: int | None = None
+    status_reason: str | None = None
+    coverage_note: str | None = None
+
+
+class EditorialHomepageResponse(BaseModel):
+    as_of: datetime
+    coverage_note: str
+    lead_daily_brief: EditorialSectionEnvelope[EditorialReportCardOut]
+    latest_research: EditorialSectionEnvelope[list[EditorialReportCardOut]]
+    market_movers: EditorialSectionEnvelope[EditorialMarketMoversDataOut]
+    volume_anomalies: EditorialSectionEnvelope[EditorialEventSectionDataOut]
+    liquidity_watch: EditorialSectionEnvelope[EditorialEventSectionDataOut]
+    emerging_tokens: EditorialSectionEnvelope[EditorialEmergingTokensDataOut]
+    ecosystem_news: EditorialSectionEnvelope[list[EditorialNewsItemOut]]
+    market_sentiment: EditorialSectionEnvelope[dict[str, Any]]
+    onchain_activity: EditorialSectionEnvelope[dict[str, Any]]
+    compact_market_snapshot: EditorialSectionEnvelope[EditorialCompactMarketSnapshotDataOut]
+

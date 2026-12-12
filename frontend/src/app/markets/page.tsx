@@ -1,5 +1,5 @@
-import { MarketsDirectory } from "@/components/markets/markets-directory";
+import { MarketsHub } from "@/components/markets/markets-hub";
 
 export default function MarketsPage() {
-  return <MarketsDirectory />;
+  return <MarketsHub />;
 }

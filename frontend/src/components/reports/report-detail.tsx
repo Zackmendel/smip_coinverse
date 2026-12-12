@@ -11,6 +11,7 @@ import {
   ExternalLink,
   RefreshCw,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
 import { DistributionPrep } from "@/components/reports/distribution-prep";
 import { EmptyState, ErrorState, UnavailableValue } from "@/components/shared/state-views";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +39,8 @@ import {
   getDecisionMeta,
   getEvidenceTag,
   getFreshnessMeta,
+  getPublicationLifecycleMeta,
+  getReportTypeMeta,
   getStatusMeta,
   isEvidenceCited,
 } from "@/lib/report-helpers";
@@ -182,6 +185,7 @@ function EvidenceCard({ item }: { item: ReportEvidence }) {
 }
 
 export function ReportDetail({ reportId }: { reportId: string }) {
+  const { isAdmin } = useAuth();
   const [report, setReport] = React.useState<AiReportDetail | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -257,10 +261,15 @@ export function ReportDetail({ reportId }: { reportId: string }) {
   }
 
   const content = report.report_json;
+  const typeMeta = getReportTypeMeta(report.report_type);
+  const pubMeta = getPublicationLifecycleMeta(report.publication_status, report.visibility);
   const statusMeta = getStatusMeta(report.status);
   const freshnessMeta = getFreshnessMeta(content.report_freshness);
   const confidenceMeta = getConfidenceMeta(content.confidence);
   const isStale = content.report_freshness === "historical_stale";
+  const synthesisedReports = (report.relations ?? []).filter(
+    (rel) => rel.relation_type === "synthesises_report" && rel.related_report_slug
+  );
 
   return (
     <div className="space-y-6">
@@ -274,13 +283,15 @@ export function ReportDetail({ reportId }: { reportId: string }) {
           Research Reports
         </Link>
         <div className="flex items-center gap-2">
-          <Link
-            href={`/review?report=${report.id}`}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 text-xs font-medium text-stone-800 hover:bg-stone-50"
-          >
-            Review Desk
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
+          {isAdmin && (
+            <Link
+              href={`/review?report=${report.id}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 text-xs font-medium text-stone-800 hover:bg-stone-50"
+            >
+              Review Desk
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -302,7 +313,11 @@ export function ReportDetail({ reportId }: { reportId: string }) {
       {/* Report Masthead */}
       <div className="space-y-3 border-b border-stone-200/90 pb-5">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          <Badge variant={typeMeta.variant}>{typeMeta.label}</Badge>
+          <Badge variant={pubMeta.variant}>{pubMeta.label}</Badge>
+          {report.visibility !== "public" && (
+            <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+          )}
           <Badge variant="outline" className="capitalize">
             {report.scope_type} scope
           </Badge>
@@ -315,6 +330,16 @@ export function ReportDetail({ reportId }: { reportId: string }) {
         </h1>
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-[11px] text-stone-500">
+          {report.published_at && (
+            <span>Published: {formatUtcTimestamp(report.published_at)}</span>
+          )}
+          {report.coverage_start_at && report.coverage_end_at && (
+            <span>
+              Window: {formatUtcTimestamp(report.coverage_start_at)} →{" "}
+              {formatUtcTimestamp(report.coverage_end_at)}
+            </span>
+          )}
+          {report.slug && <span>Slug: /reports/{report.slug}</span>}
           <span className="inline-flex items-center gap-1">
             <Clock className="h-3 w-3" aria-hidden="true" />
             As of: {content.as_of ? formatUtcTimestamp(content.as_of) : "—"}
@@ -342,6 +367,46 @@ export function ReportDetail({ reportId }: { reportId: string }) {
             </p>
           </div>
         </div>
+      )}
+
+      {/* Synthesised Supporting Reports (V2.3/V2.4) */}
+      {synthesisedReports.length > 0 && (
+        <Card>
+          <CardHeader className="border-b border-stone-100">
+            <CardTitle>Synthesised Supporting Reports</CardTitle>
+            <CardDescription>
+              Validated secondary reports persisted in PostgreSQL and synthesised into this
+              edition.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {synthesisedReports.map((rel) => {
+                const relType = getReportTypeMeta(rel.related_report_type ?? undefined);
+                return (
+                  <Link
+                    key={rel.id}
+                    href={`/reports/${encodeURIComponent(rel.related_report_slug!)}`}
+                    className="group flex items-center justify-between gap-2 rounded-md border border-stone-200 bg-stone-50/70 px-3.5 py-2.5 transition-colors hover:border-stone-400 hover:bg-stone-100/70"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <Badge variant={relType.variant} className="text-[10px]">
+                        {relType.label}
+                      </Badge>
+                      <p className="truncate font-serif text-sm font-medium text-stone-900 group-hover:underline">
+                        {rel.related_report_title ?? rel.related_report_slug}
+                      </p>
+                    </div>
+                    <ArrowRight
+                      className="h-3.5 w-3.5 shrink-0 text-stone-400 group-hover:text-stone-700"
+                      aria-hidden="true"
+                    />
+                  </Link>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* Executive Summary & Market Conditions */}
@@ -445,58 +510,61 @@ export function ReportDetail({ reportId }: { reportId: string }) {
         )}
       </section>
 
-      {/* Approval Audit Trail */}
-      <Card>
-        <CardHeader className="border-b border-stone-100">
-          <CardTitle>Human Approval History</CardTitle>
-          <CardDescription>
-            Append-only audit trail recorded in `report_approvals`. Historical decisions are never
-            overwritten.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-0">
-          {report.approvals.length === 0 ? (
-            <div className="p-5 text-xs text-stone-500">
-              No human review decisions recorded yet.
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>Decision</TableHead>
-                  <TableHead>Reviewer (Local ID)</TableHead>
-                  <TableHead>Notes</TableHead>
-                  <TableHead className="text-right">Decided (UTC)</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {report.approvals.map((ap) => {
-                  const dec = getDecisionMeta(ap.decision);
-                  return (
-                    <TableRow key={ap.id}>
-                      <TableCell>
-                        <Badge variant={dec.variant}>{dec.label}</Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-stone-800">
-                        {ap.reviewer}
-                      </TableCell>
-                      <TableCell className="text-xs text-stone-700">
-                        {ap.notes ?? <UnavailableValue reason="No reviewer notes provided" />}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs text-stone-500">
-                        {formatUtcTimestamp(ap.decided_at)}
-                      </TableCell>
+      {/* Approval Audit Trail & Distribution Prep (Administrator Only) */}
+      {isAdmin && (
+        <>
+          <Card>
+            <CardHeader className="border-b border-stone-100">
+              <CardTitle>Human Approval History</CardTitle>
+              <CardDescription>
+                Append-only audit trail recorded in `report_approvals`. Historical decisions are never
+                overwritten.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {report.approvals.length === 0 ? (
+                <div className="p-5 text-xs text-stone-500">
+                  No human review decisions recorded yet.
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead>Decision</TableHead>
+                      <TableHead>Reviewer (Local ID)</TableHead>
+                      <TableHead>Notes</TableHead>
+                      <TableHead className="text-right">Decided (UTC)</TableHead>
                     </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+                  </TableHeader>
+                  <TableBody>
+                    {report.approvals.map((ap) => {
+                      const dec = getDecisionMeta(ap.decision);
+                      return (
+                        <TableRow key={ap.id}>
+                          <TableCell>
+                            <Badge variant={dec.variant}>{dec.label}</Badge>
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-stone-800">
+                            {ap.reviewer}
+                          </TableCell>
+                          <TableCell className="text-xs text-stone-700">
+                            {ap.notes ?? <UnavailableValue reason="No reviewer notes provided" />}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs text-stone-500">
+                            {formatUtcTimestamp(ap.decided_at)}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
 
-      {/* Distribution Preparation */}
-      <DistributionPrep report={report} onReportUpdated={(updated) => setReport(updated)} />
+          <DistributionPrep report={report} onReportUpdated={(updated) => setReport(updated)} />
+        </>
+      )}
     </div>
   );
 }

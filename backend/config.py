@@ -98,6 +98,14 @@ class DatabaseSettings(BaseSettings):
         default=Decimal("70"), ge=Decimal("0"), le=Decimal("100")
     )
 
+    # --- V2.4 Single-Administrator Solana Wallet Authentication ---
+    smip_admin_wallet_address: str | None = Field(default=None)
+    smip_auth_session_secret: SecretStr | None = Field(default=None)
+    smip_auth_session_ttl_hours: int = Field(default=12, ge=1, le=168)
+    smip_auth_challenge_ttl_minutes: int = Field(default=5, ge=1, le=30)
+    smip_auth_cookie_secure: bool | None = Field(default=None)
+    smip_auth_trust_proxy_headers: bool = Field(default=False)
+
     @property
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key and self.gemini_api_key.get_secret_value().strip())
@@ -171,6 +179,36 @@ class DatabaseSettings(BaseSettings):
         if self.database_url is not None:
             return self.database_url.get_secret_value()
         raise ValueError("DATABASE_MIGRATION_URL (or DATABASE_URL) is required for migrations.")
+
+    @property
+    def admin_auth_configured(self) -> bool:
+        wallet = (self.smip_admin_wallet_address or "").strip()
+        secret = (
+            self.smip_auth_session_secret.get_secret_value().strip()
+            if self.smip_auth_session_secret is not None
+            else ""
+        )
+        return len(wallet) >= 32 and len(secret) >= 32
+
+    def require_admin_auth_config(self) -> tuple[str, str]:
+        """Return (admin_wallet_address, session_secret) or fail closed with an explicit message."""
+        wallet = (self.smip_admin_wallet_address or "").strip()
+        if not wallet:
+            raise ValueError(
+                "SMIP_ADMIN_WALLET_ADDRESS is not configured. Set the authorised Solana "
+                "administrator wallet public key in .env."
+            )
+        if self.smip_auth_session_secret is None:
+            raise ValueError(
+                "SMIP_AUTH_SESSION_SECRET is not configured. Set a strong random secret "
+                "(at least 32 characters) in .env."
+            )
+        secret = self.smip_auth_session_secret.get_secret_value().strip()
+        if len(secret) < 32:
+            raise ValueError(
+                "SMIP_AUTH_SESSION_SECRET must be at least 32 characters long."
+            )
+        return wallet, secret
 
 
 class Settings(DatabaseSettings):

@@ -1,3 +1,4 @@
+from backend.models.auth import AdminAuthChallenge, AdminAuthSession
 from backend.models.intelligence import (
     ALLOWED_EVIDENCE_TYPES,
     ALLOWED_PUBLICATION_STATUSES,
@@ -34,6 +35,8 @@ __all__ = [
     "ALLOWED_REPORT_TYPES",
     "ALLOWED_REPORT_VISIBILITIES",
     "ALLOWED_VALIDATION_STATUSES",
+    "AdminAuthChallenge",
+    "AdminAuthSession",
     "Asset",
     "Dex",
     "Pool",

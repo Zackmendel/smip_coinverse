@@ -5,7 +5,7 @@ messages are ever sent to Telegram during automated tests.
 """
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import uuid
@@ -14,11 +14,14 @@ import pytest
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from backend.api.deps import require_admin_session
 from backend.api.schemas import ReportPublicationOut
+from backend.auth.service import AdminSessionContext
 from backend.config import DatabaseSettings, get_database_settings
 from backend.db.health import check_database_health
 from backend.db.session import create_engine_from_url, create_session_factory
 from backend.main import create_app
+from backend.models.auth import AdminAuthChallenge, AdminAuthSession
 from backend.models.intelligence import AiReport, ReportApproval, ReportPublication
 from backend.publishing import (
     TELEGRAM_MAX_MESSAGE_LENGTH,
@@ -28,6 +31,7 @@ from backend.publishing import (
     TelegramPublisher,
     format_report_for_telegram,
 )
+from backend.tests.auth_helpers import authenticate_admin_client, build_test_admin_settings
 
 FAKE_BOT_TOKEN = "999999:SUPER_SECRET_BOT_TOKEN_XYZ"
 FAKE_CHANNEL_CHAT_ID = "-1001234567890"
@@ -228,6 +232,24 @@ async def test_telegram_status_and_unconfigured_destination_api_never_expose_sec
 
     app.state.session_factory = _NoopSessionFactory()
 
+    # Unauthenticated caller is denied before any secret or destination check runs
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as unauth_client:
+        assert (await unauth_client.get("/api/v1/reports/publishing/telegram/status")).status_code == 401
+        assert (
+            await unauth_client.post(
+                f"/api/v1/reports/{uuid.uuid4()}/publish/telegram",
+                json={"destination": "private_chat"},
+            )
+        ).status_code == 401
+
+    app.dependency_overrides[require_admin_session] = lambda: AdminSessionContext(
+        session_id=uuid.uuid4(),
+        wallet_address="OfflineTestAdminWallet111111111111111111111111",
+        csrf_token="offline-test-csrf",
+        issued_at=T0,
+        expires_at=T0 + timedelta(hours=12),
+    )
+
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         status_res = await client.get("/api/v1/reports/publishing/telegram/status")
         assert status_res.status_code == 200
@@ -268,7 +290,12 @@ async def _require_live_engine():
 async def test_pg_multi_destination_telegram_publishing_lifecycle_and_isolation() -> None:
     """Verify channel + private_chat independence, retries, timeouts, and secret hygiene on PostgreSQL."""
     engine = await _require_live_engine()
-    settings = _settings_with_telegram()
+    settings, admin_priv, admin_wallet = build_test_admin_settings(
+        database_url=get_database_settings().database_url,
+        telegram_bot_token=FAKE_BOT_TOKEN,
+        telegram_channel_chat_id=FAKE_CHANNEL_CHAT_ID,
+        telegram_private_chat_id=FAKE_PRIVATE_CHAT_ID,
+    )
 
     try:
         async with engine.connect() as conn:
@@ -315,8 +342,18 @@ async def test_pg_multi_destination_telegram_publishing_lifecycle_and_isolation(
             async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as ok_http:
                 app.state.telegram_publisher = TelegramPublisher(settings, http_client=ok_http)
                 async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                    transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
                 ) as client:
+                    # Verify unauthenticated denial before admin login
+                    assert (
+                        await client.post(
+                            f"/api/v1/reports/{rep_ch_first.id}/publish/telegram",
+                            json={"destination": "channel"},
+                        )
+                    ).status_code == 401
+
+                    await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
+
                     # 1. Draft, in_review, and rejected reports cannot be published to either destination
                     for bad_rep in (draft_rep, in_review_rep, rejected_rep):
                         for dest in ("channel", "private_chat"):
@@ -389,8 +426,9 @@ async def test_pg_multi_destination_telegram_publishing_lifecycle_and_isolation(
             ) as fail_http:
                 app.state.telegram_publisher = TelegramPublisher(settings, http_client=fail_http)
                 async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                    transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
                 ) as client:
+                    await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
                     # First succeed on channel (via ok_http below) then fail on private_chat
                     fail_res = await client.post(
                         f"/api/v1/reports/{rep_retry.id}/publish/telegram",
@@ -403,8 +441,9 @@ async def test_pg_multi_destination_telegram_publishing_lifecycle_and_isolation(
             async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as ok_http:
                 app.state.telegram_publisher = TelegramPublisher(settings, http_client=ok_http)
                 async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                    transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
                 ) as client:
+                    await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
                     retry_ok = await client.post(
                         f"/api/v1/reports/{rep_retry.id}/publish/telegram",
                         json={"destination": "private_chat"},
@@ -421,8 +460,9 @@ async def test_pg_multi_destination_telegram_publishing_lifecycle_and_isolation(
             ) as fail_http:
                 app.state.telegram_publisher = TelegramPublisher(settings, http_client=fail_http)
                 async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                    transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
                 ) as client:
+                    await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
                     ch_fail = await client.post(
                         f"/api/v1/reports/{rep_retry.id}/publish/telegram",
                         json={"destination": "channel"},
@@ -438,8 +478,9 @@ async def test_pg_multi_destination_telegram_publishing_lifecycle_and_isolation(
             async with httpx.AsyncClient(transport=httpx.MockTransport(_raise_timeout)) as timeout_http:
                 app.state.telegram_publisher = TelegramPublisher(settings, http_client=timeout_http)
                 async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                    transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
                 ) as client:
+                    await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
                     to_res = await client.post(
                         f"/api/v1/reports/{rep_timeout.id}/publish/telegram",
                         json={"destination": "channel"},
@@ -455,8 +496,9 @@ async def test_pg_multi_destination_telegram_publishing_lifecycle_and_isolation(
             async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as ok_http:
                 app.state.telegram_publisher = TelegramPublisher(settings, http_client=ok_http)
                 async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                    transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
                 ) as client:
+                    await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
                     priv_after_ch_timeout = await client.post(
                         f"/api/v1/reports/{rep_timeout.id}/publish/telegram",
                         json={"destination": "private_chat"},
@@ -483,7 +525,12 @@ async def test_pg_concurrent_same_destination_publish_prevented() -> None:
     """Two concurrent requests targeting the same destination produce exactly [200, 409]."""
     engine = await _require_live_engine()
     session_factory = create_session_factory(engine)
-    settings = _settings_with_telegram()
+    settings, admin_priv, admin_wallet = build_test_admin_settings(
+        database_url=get_database_settings().database_url,
+        telegram_bot_token=FAKE_BOT_TOKEN,
+        telegram_channel_chat_id=FAKE_CHANNEL_CHAT_ID,
+        telegram_private_chat_id=FAKE_PRIVATE_CHAT_ID,
+    )
     report_id: uuid.UUID | None = None
 
     try:
@@ -507,8 +554,9 @@ async def test_pg_concurrent_same_destination_publish_prevented() -> None:
         async with httpx.AsyncClient(transport=httpx.MockTransport(slow_ok_handler)) as mock_http:
             app.state.telegram_publisher = TelegramPublisher(settings, http_client=mock_http)
             async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://test"
+                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
             ) as client:
+                await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
                 r1, r2 = await asyncio.gather(
                     client.post(
                         f"/api/v1/reports/{report_id}/publish/telegram",
@@ -522,9 +570,15 @@ async def test_pg_concurrent_same_destination_publish_prevented() -> None:
         assert sorted([r1.status_code, r2.status_code]) == [200, 409]
         assert send_calls == 1
     finally:
-        if report_id is not None:
-            async with session_factory() as cleanup:
+        async with session_factory() as cleanup:
+            if report_id is not None:
                 await cleanup.execute(delete(ReportPublication).where(ReportPublication.report_id == report_id))
                 await cleanup.execute(delete(AiReport).where(AiReport.id == report_id))
-                await cleanup.commit()
+            await cleanup.execute(
+                delete(AdminAuthSession).where(AdminAuthSession.wallet_address == admin_wallet)
+            )
+            await cleanup.execute(
+                delete(AdminAuthChallenge).where(AdminAuthChallenge.wallet_address == admin_wallet)
+            )
+            await cleanup.commit()
         await engine.dispose()

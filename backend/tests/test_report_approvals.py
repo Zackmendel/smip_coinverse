@@ -10,13 +10,17 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from backend.api.deps import require_admin_session
 from backend.api.schemas import ReportApproveRequest, ReportReviewFeedbackRequest
+from backend.auth.service import AdminSessionContext
 from backend.config import get_database_settings
 from backend.db.health import check_database_health
 from backend.db.session import create_engine_from_url, create_session_factory
 from backend.main import create_app
+from backend.models.auth import AdminAuthChallenge, AdminAuthSession
 from backend.models.intelligence import AiReport, ReportApproval, ReportEvidence, ReportPublication
 from backend.repositories import reports as reports_repo
+from backend.tests.auth_helpers import authenticate_admin_client, build_test_admin_settings
 
 T0 = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -91,6 +95,18 @@ async def test_offline_review_endpoints_error_mapping_and_validation(monkeypatch
 
     missing_id = uuid.uuid4()
     conflict_id = uuid.uuid4()
+
+    # Verify unauthenticated caller is rejected with 401 before overriding dependency for offline error-mapping test
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as unauth_client:
+        assert (await unauth_client.post(f"/api/v1/reports/{missing_id}/submit-for-review")).status_code == 401
+
+    app.dependency_overrides[require_admin_session] = lambda: AdminSessionContext(
+        session_id=uuid.uuid4(),
+        wallet_address="OfflineTestAdminWallet111111111111111111111111",
+        csrf_token="offline-test-csrf",
+        issued_at=T0,
+        expires_at=T0 + timedelta(hours=12),
+    )
 
     async def fake_submit(session, report_id):
         if report_id == missing_id:
@@ -232,11 +248,19 @@ async def test_pg_full_approval_workflow_history_evidence_immutability_and_no_au
                 report_id = report.id
                 evidence_id = ev.id
 
-            app = create_app(engine=engine)
+            admin_settings, admin_priv, admin_wallet = build_test_admin_settings(
+                database_url=get_database_settings().database_url,
+            )
+            app = create_app(engine=engine, settings=admin_settings)
             app.state.engine = engine
             app.state.session_factory = scoped_factory
 
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
+                # Verify unauthenticated caller is denied before admin login
+                assert (await client.post(f"/api/v1/reports/{report_id}/submit-for-review")).status_code == 401
+
+                await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
+
                 # 1. Invalid transitions from draft: cannot approve, request-changes, or reject directly
                 for endpoint, payload in (
                     ("approve", {"reviewer": "alice_local"}),
@@ -401,11 +425,15 @@ async def test_pg_rejection_workflow_blocks_subsequent_approval_and_preserves_ev
                 await session.commit()
                 report_id = report.id
 
-            app = create_app(engine=engine)
+            admin_settings, admin_priv, admin_wallet = build_test_admin_settings(
+                database_url=get_database_settings().database_url,
+            )
+            app = create_app(engine=engine, settings=admin_settings)
             app.state.engine = engine
             app.state.session_factory = scoped_factory
 
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
+                await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
                 assert (await client.post(f"/api/v1/reports/{report_id}/submit-for-review")).status_code == 200
 
                 rej = await client.post(
@@ -472,12 +500,16 @@ async def test_pg_concurrent_review_requests_serialized_by_row_lock() -> None:
             await session.commit()
             report_id = report.id
 
-        app = create_app(engine=engine)
+        admin_settings, admin_priv, admin_wallet = build_test_admin_settings(
+            database_url=get_database_settings().database_url,
+        )
+        app = create_app(engine=engine, settings=admin_settings)
         app.state.engine = engine
         app.state.session_factory = session_factory
 
         # Part 1: Two concurrent HTTP requests race to submit-for-review
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
+            await authenticate_admin_client(client, priv_key=admin_priv, wallet_address=admin_wallet)
             r1, r2 = await asyncio.gather(
                 client.post(f"/api/v1/reports/{report_id}/submit-for-review"),
                 client.post(f"/api/v1/reports/{report_id}/submit-for-review"),
@@ -516,8 +548,15 @@ async def test_pg_concurrent_review_requests_serialized_by_row_lock() -> None:
             assert approval2.decision == "rejected"
             await s2.rollback()
     finally:
-        if report_id is not None:
-            async with session_factory() as cleanup:
+        async with session_factory() as cleanup:
+            if report_id is not None:
                 await cleanup.execute(delete(AiReport).where(AiReport.id == report_id))
-                await cleanup.commit()
+            if "admin_wallet" in locals():
+                await cleanup.execute(
+                    delete(AdminAuthSession).where(AdminAuthSession.wallet_address == admin_wallet)
+                )
+                await cleanup.execute(
+                    delete(AdminAuthChallenge).where(AdminAuthChallenge.wallet_address == admin_wallet)
+                )
+            await cleanup.commit()
         await engine.dispose()

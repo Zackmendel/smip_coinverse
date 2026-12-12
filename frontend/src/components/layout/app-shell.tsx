@@ -6,12 +6,15 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   BarChart3,
+  Bookmark,
   CheckSquare,
   FileText,
-  LayoutDashboard,
   Menu,
+  Newspaper,
   X,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
+import { WalletAuthControl } from "@/components/auth/wallet-auth-control";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NAV_ITEMS, type NavItem } from "@/lib/navigation";
@@ -19,8 +22,8 @@ import { cn } from "@/lib/utils";
 
 function NavIcon({ name, className }: { name: NavItem["icon"]; className?: string }) {
   switch (name) {
-    case "overview":
-      return <LayoutDashboard className={className} aria-hidden="true" />;
+    case "research":
+      return <Newspaper className={className} aria-hidden="true" />;
     case "markets":
       return <BarChart3 className={className} aria-hidden="true" />;
     case "intelligence":
@@ -29,18 +32,23 @@ function NavIcon({ name, className }: { name: NavItem["icon"]; className?: strin
       return <FileText className={className} aria-hidden="true" />;
     case "review":
       return <CheckSquare className={className} aria-hidden="true" />;
+    case "workspace":
+      return <Bookmark className={className} aria-hidden="true" />;
   }
 }
 
 function SidebarContent({
   pathname,
+  isAdmin,
   onNavigate,
   onClose,
 }: {
   pathname: string;
+  isAdmin: boolean;
   onNavigate?: () => void;
   onClose?: () => void;
 }) {
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Editorial Masthead */}
@@ -79,7 +87,7 @@ function SidebarContent({
         <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-stone-400">
           Research Desk
         </p>
-        {NAV_ITEMS.map((item) => {
+        {visibleNavItems.map((item) => {
           const isActive =
             item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           return (
@@ -145,6 +153,7 @@ function SidebarContent({
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { isAdmin } = useAuth();
   const [mobileOpen, setMobileOpen] = React.useState(false);
 
   const activeNav =
@@ -156,7 +165,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-[#F8F7F4] text-stone-900">
       {/* Desktop Sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col overflow-hidden border-r border-stone-200/90 bg-[#F3F2EE] lg:flex">
-        <SidebarContent pathname={pathname} />
+        <SidebarContent pathname={pathname} isAdmin={isAdmin} />
       </aside>
 
       {/* Mobile Drawer */}
@@ -169,6 +178,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="fixed inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col overflow-hidden border-r border-stone-200 bg-[#F3F2EE] shadow-xl">
             <SidebarContent
               pathname={pathname}
+              isAdmin={isAdmin}
               onNavigate={() => setMobileOpen(false)}
               onClose={() => setMobileOpen(false)}
             />
@@ -204,6 +214,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Badge variant="outline" className="hidden font-mono text-[10px] sm:inline-flex">
               SOLANA · MAINNET
             </Badge>
+            <WalletAuthControl />
           </div>
         </header>
 

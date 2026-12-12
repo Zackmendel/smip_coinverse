@@ -1,10 +1,11 @@
-"""AI research report retrieval, human review/approval workflow, and Telegram publishing endpoints.
+"""AI research report retrieval, administrator review/approval workflow, and Telegram publishing endpoints.
 
-TODO(security): Approval and Telegram publishing endpoints currently operate in
-local / trusted-network development mode without user authentication or RBAC.
-Do NOT expose these endpoints publicly until full authentication (e.g., Supabase
-Auth JWT), RBAC reviewer/publisher roles, CSRF protection, and rate limiting
-are implemented.
+Access model (V2.4):
+- Public visitors may read ONLY validated, publicly published reports
+  (`visibility='public' AND publication_status='published' AND validation_status='passed'`).
+- The single authorised Solana wallet administrator (verified via `require_admin_session`)
+  may access internal/draft/withheld reports, the Review Desk, approval actions, and
+  explicit Telegram publishing controls.
 """
 
 from datetime import datetime
@@ -13,7 +14,13 @@ import uuid
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import get_session, validate_utc_query_datetime
+from backend.api.deps import (
+    get_optional_admin_session,
+    get_session,
+    require_admin_session,
+    validate_utc_query_datetime,
+)
+from backend.auth.service import AdminSessionContext
 from backend.api.schemas import (
     AiReportDetailOut,
     AiReportSummaryOut,
@@ -96,12 +103,21 @@ def _build_report_detail(
     )
 
 
+def _is_publicly_accessible_report(report: AiReport) -> bool:
+    return (
+        report.visibility == "public"
+        and report.publication_status == "published"
+        and report.validation_status == "passed"
+    )
+
+
 @router.get(
     "",
     response_model=PaginatedResponse[AiReportSummaryOut],
     summary="List generated AI research reports with taxonomy, visibility, publication, scope, status, and date filtering",
 )
 async def list_reports_endpoint(
+    response: Response,
     scope: ReportScope | None = Query(default=None),
     status: Literal["draft", "in_review", "approved", "rejected", "published"] | None = Query(default=None),
     report_type: ReportType | None = Query(default=None),
@@ -109,7 +125,7 @@ async def list_reports_endpoint(
     publication_status: PublicationStatus | None = Query(default=None),
     public_only: bool = Query(
         default=False,
-        description="If true, returns only validated publicly published reports (visibility='public', publication_status='published', validation_status='passed').",
+        description="If true, returns only validated publicly published reports (always enforced for unauthenticated public visitors).",
     ),
     mint: str | None = Query(default=None, min_length=32, max_length=64),
     pool_address: str | None = Query(default=None, min_length=32, max_length=64),
@@ -118,11 +134,22 @@ async def list_reports_endpoint(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_session),
+    admin: AdminSessionContext | None = Depends(get_optional_admin_session),
 ) -> PaginatedResponse[AiReportSummaryOut]:
     start_utc = validate_utc_query_datetime(start, param_name="start")
     end_utc = validate_utc_query_datetime(end, param_name="end")
     if start_utc is not None and end_utc is not None and start_utc > end_utc:
         raise HTTPException(status_code=422, detail="'start' must be less than or equal to 'end'")
+
+    # Enforce strict server-side public boundary: unauthenticated callers can NEVER bypass
+    # visibility='public', publication_status='published', validation_status='passed'.
+    is_admin = admin is not None
+    if is_admin:
+        response.headers["Cache-Control"] = "no-store"
+    effective_public_only = True if not is_admin else public_only
+    effective_visibility = None if not is_admin else visibility
+    effective_publication_status = None if not is_admin else publication_status
+    effective_status = None if not is_admin else status
 
     asset_id: uuid.UUID | None = None
     if mint is not None:
@@ -141,11 +168,11 @@ async def list_reports_endpoint(
     rows, total = await reports_repo.list_ai_reports(
         session,
         scope_type=scope,
-        status=status,
+        status=effective_status,
         report_type=report_type,
-        visibility=visibility,
-        publication_status=publication_status,
-        public_only=public_only,
+        visibility=effective_visibility,
+        publication_status=effective_publication_status,
+        public_only=effective_public_only,
         asset_id=asset_id,
         pool_id=pool_id,
         start=start_utc,
@@ -162,15 +189,16 @@ async def list_reports_endpoint(
 @router.get(
     "/publishing/telegram/status",
     response_model=TelegramStatusResponse,
-    summary="Check whether backend Telegram publishing configuration is available",
+    summary="Check whether backend Telegram publishing configuration is available (administrator only)",
     description=(
-        "Returns boolean configuration flags only. Never exposes TELEGRAM_BOT_TOKEN "
-        "or destination chat identifiers."
+        "Returns boolean configuration flags only. Requires authenticated administrator session. "
+        "Never exposes TELEGRAM_BOT_TOKEN or destination chat identifiers."
     ),
 )
 async def telegram_publishing_status_endpoint(
     request: Request,
     response: Response,
+    _admin: AdminSessionContext = Depends(require_admin_session),
 ) -> TelegramStatusResponse:
     response.headers["Cache-Control"] = "no-store"
     cfg = _get_app_settings(request)
@@ -190,35 +218,46 @@ async def telegram_publishing_status_endpoint(
     summary="Retrieve an individual AI research report by permanent slug or UUID, including evidence, relations, approvals, and publications",
 )
 async def get_report_detail(
+    response: Response,
     report_id: str = Path(
         min_length=1,
         max_length=160,
         description="Permanent report slug (e.g. 'daily-brief-2026-12-14') or report UUID.",
     ),
     session: AsyncSession = Depends(get_session),
+    admin: AdminSessionContext | None = Depends(get_optional_admin_session),
 ) -> AiReportDetailOut:
     found = await reports_repo.get_ai_report_detail_by_slug_or_id(session, report_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Report not found")
     report, evidence, approvals = found
-    publications = await reports_repo.list_report_publications(session, report.id)
+
+    if admin is None and not _is_publicly_accessible_report(report):
+        raise HTTPException(status_code=404, detail="Report not found")
+
+    if admin is not None:
+        response.headers["Cache-Control"] = "no-store"
+
+    publications = (
+        await reports_repo.list_report_publications(session, report.id)
+        if admin is not None
+        else []
+    )
+    visible_approvals = approvals if admin is not None else []
     relations = await reports_repo.list_report_relations(session, report.id)
-    return _build_report_detail(report, evidence, approvals, publications, relations)
+    return _build_report_detail(report, evidence, visible_approvals, publications, relations)
 
 
 @router.post(
     "/{report_id}/submit-for-review",
     response_model=ReportReviewActionResponse,
-    summary="Submit a draft report into the human review queue (draft -> in_review)",
-    description=(
-        "Transitions a `draft` report to `in_review` using a PostgreSQL row lock. "
-        "Local/trusted-network development endpoint; authentication is not yet enabled."
-    ),
+    summary="Submit a draft report into the human review queue (draft -> in_review; administrator only)",
 )
 async def submit_report_for_review_endpoint(
     report_id: uuid.UUID,
     response: Response,
     session: AsyncSession = Depends(get_session),
+    _admin: AdminSessionContext = Depends(require_admin_session),
 ) -> ReportReviewActionResponse:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -284,6 +323,7 @@ async def approve_report_endpoint(
     payload: ReportApproveRequest,
     response: Response,
     session: AsyncSession = Depends(get_session),
+    _admin: AdminSessionContext = Depends(require_admin_session),
 ) -> ReportReviewActionResponse:
     return await _apply_decision(
         report_id=report_id,
@@ -310,6 +350,7 @@ async def request_changes_endpoint(
     payload: ReportReviewFeedbackRequest,
     response: Response,
     session: AsyncSession = Depends(get_session),
+    _admin: AdminSessionContext = Depends(require_admin_session),
 ) -> ReportReviewActionResponse:
     return await _apply_decision(
         report_id=report_id,
@@ -336,6 +377,7 @@ async def reject_report_endpoint(
     payload: ReportReviewFeedbackRequest,
     response: Response,
     session: AsyncSession = Depends(get_session),
+    _admin: AdminSessionContext = Depends(require_admin_session),
 ) -> ReportReviewActionResponse:
     return await _apply_decision(
         report_id=report_id,
@@ -363,6 +405,7 @@ async def publish_report_telegram_endpoint(
     request: Request,
     response: Response,
     payload: TelegramPublishRequest = Body(default_factory=TelegramPublishRequest),
+    _admin: AdminSessionContext = Depends(require_admin_session),
 ) -> ReportPublishResponse:
     response.headers["Cache-Control"] = "no-store"
     session_factory = getattr(request.app.state, "session_factory", None)

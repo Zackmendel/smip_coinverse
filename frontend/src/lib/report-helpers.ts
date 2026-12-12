@@ -35,6 +35,59 @@ export function getStatusMeta(status: string): { label: string; variant: BadgeVa
   }
 }
 
+export function getReportTypeMeta(reportType: string | undefined): {
+  label: string;
+  tier: "Primary" | "Secondary" | "Legacy";
+  variant: BadgeVariant;
+} {
+  switch (reportType) {
+    case "daily_brief":
+      return { label: "Daily Brief", tier: "Primary", variant: "default" };
+    case "market_update_6h":
+      return { label: "6h Market Update", tier: "Primary", variant: "default" };
+    case "weekly_review":
+      return { label: "Weekly Review", tier: "Primary", variant: "default" };
+    case "volume_anomalies":
+      return { label: "Volume Anomalies", tier: "Secondary", variant: "secondary" };
+    case "liquidity_watch":
+      return { label: "Liquidity Watch", tier: "Secondary", variant: "secondary" };
+    case "market_movers":
+      return { label: "Market Movers", tier: "Secondary", variant: "secondary" };
+    case "emerging_tokens":
+      return { label: "Emerging Tokens", tier: "Secondary", variant: "secondary" };
+    case "price_movement":
+      return { label: "Price Movement", tier: "Secondary", variant: "warning" };
+    case "onchain_activity":
+      return { label: "On-chain Activity", tier: "Secondary", variant: "secondary" };
+    case "token_research":
+      return { label: "Token Research", tier: "Secondary", variant: "outline" };
+    case "legacy_v1":
+    default:
+      return { label: "Legacy Brief", tier: "Legacy", variant: "muted" };
+  }
+}
+
+export function getPublicationLifecycleMeta(
+  publicationStatus: string | undefined,
+  visibility: string | undefined
+): { label: string; variant: BadgeVariant } {
+  if (publicationStatus === "published" && visibility === "public") {
+    return { label: "Published Public", variant: "positive" };
+  }
+  if (publicationStatus === "withheld") {
+    return { label: "Withheld (Validation)", variant: "negative" };
+  }
+  if (visibility === "private") {
+    return { label: "Private Draft", variant: "secondary" };
+  }
+  return { label: "Internal Draft", variant: "muted" };
+}
+
+export function getReportHref(report: { id: string; slug?: string | null }): string {
+  const ref = report.slug && report.slug.trim().length > 0 ? report.slug.trim() : report.id;
+  return `/reports/${encodeURIComponent(ref)}`;
+}
+
 export function getFreshnessMeta(freshness: string | undefined): {
   label: string;
   variant: BadgeVariant;

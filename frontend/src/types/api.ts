@@ -201,8 +201,23 @@ export interface AssetDetailResponse extends AssetSummary {
   recent_news: NewsItem[];
 }
 
-export type ReportScope = "market" | "asset" | "pool";
+export type ReportScope = "ecosystem" | "market" | "asset" | "pool";
 export type ReportStatus = "draft" | "in_review" | "approved" | "rejected" | "published";
+export type ReportType =
+  | "daily_brief"
+  | "market_update_6h"
+  | "weekly_review"
+  | "volume_anomalies"
+  | "liquidity_watch"
+  | "market_movers"
+  | "emerging_tokens"
+  | "price_movement"
+  | "onchain_activity"
+  | "token_research"
+  | "legacy_v1";
+export type ReportVisibility = "public" | "internal" | "private";
+export type PublicationStatus = "unpublished" | "published" | "withheld";
+export type ValidationStatus = "pending" | "passed" | "failed" | "legacy_unverified";
 export type ReportFreshness = "current" | "historical_stale";
 export type ReportConfidence = "low" | "medium" | "high";
 export type ReviewDecision = "approved" | "changes_requested" | "rejected";
@@ -272,11 +287,41 @@ export interface AiReportSummary {
   asset_id: string | null;
   pool_id: string | null;
   status: ReportStatus | string;
+  report_type?: ReportType | string;
+  visibility?: ReportVisibility | string;
+  publication_status?: PublicationStatus | string;
+  validation_status?: ValidationStatus | string;
+  slug?: string | null;
+  version?: number;
+  coverage_start_at?: string | null;
+  coverage_end_at?: string | null;
+  published_at?: string | null;
   title: string;
   model_name: string;
   prompt_version: string | null;
   generated_at: string;
   updated_at: string;
+}
+
+export interface ReportRelation {
+  id: number;
+  report_id: string;
+  relation_type:
+    | "synthesises_report"
+    | "references_event"
+    | "covers_asset"
+    | "covers_pool"
+    | "references_news"
+    | string;
+  related_report_id: string | null;
+  related_report_slug: string | null;
+  related_report_title: string | null;
+  related_report_type: string | null;
+  intelligence_event_id: string | null;
+  asset_id: string | null;
+  pool_id: string | null;
+  news_item_id: number | null;
+  created_at: string;
 }
 
 export type TelegramDestination = "channel" | "private_chat";
@@ -295,9 +340,11 @@ export interface ReportPublication {
 
 export interface AiReportDetail extends AiReportSummary {
   report_json: ReportJsonContent;
+  validation_errors_json?: unknown[];
   evidence: ReportEvidence[];
   approvals: ReportApproval[];
   publications?: ReportPublication[];
+  relations?: ReportRelation[];
 }
 
 export interface ReportReviewActionResponse {
@@ -317,4 +364,164 @@ export interface TelegramStatusResponse {
 export interface ReportPublishResponse {
   report: AiReportDetail;
   publication: ReportPublication;
+}
+
+// --- V2.4 Editorial Homepage & Readiness Envelope Types ---
+
+export type EditorialSectionStatus =
+  | "available"
+  | "empty"
+  | "stale"
+  | "unavailable"
+  | "not_implemented";
+
+export interface EditorialSectionEnvelope<T> {
+  section_status: EditorialSectionStatus;
+  data: T | null;
+  as_of: string | null;
+  freshness_sla_minutes: number | null;
+  status_reason: string | null;
+  coverage_note: string | null;
+}
+
+export interface EditorialRelatedReportLink {
+  report_id: string | null;
+  slug: string | null;
+  title: string | null;
+  report_type: string | null;
+}
+
+export interface EditorialReportCard {
+  id: string;
+  slug: string | null;
+  report_type: ReportType | string;
+  scope_type: ReportScope | string;
+  title: string;
+  executive_summary: string | null;
+  confidence: string | null;
+  report_freshness: string | null;
+  limitations: string[];
+  coverage_start_at: string | null;
+  coverage_end_at: string | null;
+  published_at: string | null;
+  generated_at: string;
+  version: number;
+  related_reports: EditorialRelatedReportLink[];
+}
+
+export interface EditorialMarketMoverItem {
+  asset_id: string;
+  mint_address: string;
+  symbol: string | null;
+  name: string | null;
+  aggregated_price_usd: string | null;
+  price_change_24h_pct: string | null;
+  aggregated_volume_24h_usd: string | null;
+  observed_at: string;
+  source: string;
+}
+
+export interface EditorialMarketMoversData {
+  items: EditorialMarketMoverItem[];
+  latest_report_slug: string | null;
+  latest_report_title: string | null;
+}
+
+export interface EditorialEventItem {
+  id: string;
+  event_type: string;
+  severity: string;
+  significance_tier: string | null;
+  significance_score: string | null;
+  title: string;
+  summary: string | null;
+  detected_at: string;
+}
+
+export interface EditorialEventSectionData {
+  events: EditorialEventItem[];
+  latest_report_slug: string | null;
+  latest_report_title: string | null;
+}
+
+export interface EditorialEmergingPoolItem {
+  pool_id: string;
+  pool_address: string;
+  name: string | null;
+  dex_name: string | null;
+  monitoring_status: string;
+  monitoring_tier: number | null;
+  discovery_source: string;
+  discovered_at: string;
+  pool_liquidity_usd: string | null;
+  pool_volume_24h_usd: string | null;
+}
+
+export interface EditorialEmergingTokensData {
+  pools: EditorialEmergingPoolItem[];
+  latest_report_slug: string | null;
+  latest_report_title: string | null;
+}
+
+export interface EditorialNewsItem {
+  id: number;
+  url: string;
+  title: string;
+  source_name: string | null;
+  published_at: string | null;
+  source: string;
+  ingested_at: string;
+}
+
+export interface EditorialCompactMarketSnapshotData {
+  sol_price_usd: string | null;
+  sol_price_change_24h_pct: string | null;
+  sol_market_cap_usd: string | null;
+  sol_volume_24h_usd: string | null;
+  tracked_assets_count: number;
+  breadth_advancing: number;
+  breadth_declining: number;
+  breadth_unchanged: number;
+  monitored_pools_count: number;
+  eligible_pools_count: number;
+  probation_pools_count: number;
+  discovered_pools_count: number;
+  is_exhaustive_coverage: boolean;
+}
+
+export interface EditorialHomepageResponse {
+  as_of: string;
+  coverage_note: string;
+  lead_daily_brief: EditorialSectionEnvelope<EditorialReportCard>;
+  latest_research: EditorialSectionEnvelope<EditorialReportCard[]>;
+  market_movers: EditorialSectionEnvelope<EditorialMarketMoversData>;
+  volume_anomalies: EditorialSectionEnvelope<EditorialEventSectionData>;
+  liquidity_watch: EditorialSectionEnvelope<EditorialEventSectionData>;
+  emerging_tokens: EditorialSectionEnvelope<EditorialEmergingTokensData>;
+  ecosystem_news: EditorialSectionEnvelope<EditorialNewsItem[]>;
+  market_sentiment: EditorialSectionEnvelope<Record<string, unknown>>;
+  onchain_activity: EditorialSectionEnvelope<Record<string, unknown>>;
+  compact_market_snapshot: EditorialSectionEnvelope<EditorialCompactMarketSnapshotData>;
+}
+
+// --- V2.4 Administrator Solana Wallet Authentication Types ---
+
+export interface AuthChallengeResponse {
+  challenge_id: string;
+  wallet_address: string;
+  nonce: string;
+  domain: string;
+  origin: string;
+  message: string;
+  issued_at: string;
+  expires_at: string;
+}
+
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  role: "admin" | "public";
+  wallet_address: string | null;
+  expires_at: string | null;
+  csrf_token: string | null;
+  auth_configured: boolean;
 }

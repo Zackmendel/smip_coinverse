@@ -12,6 +12,10 @@ import type {
   AssetDetailResponse,
   AssetPoolLink,
   AssetSummary,
+  AuthChallengeResponse,
+  AuthSessionResponse,
+  EditorialHomepageResponse,
+  EditorialSectionEnvelope,
   HealthResponse,
   IntelligenceEvent,
   IntelligenceSeverity,
@@ -23,16 +27,27 @@ import type {
   PoolDetailResponse,
   PoolSummary,
   PoolTrade,
+  PublicationStatus,
   ReportPublishResponse,
   ReportReviewActionResponse,
   ReportScope,
   ReportStatus,
+  ReportType,
+  ReportVisibility,
   TelegramDestination,
   TelegramStatusResponse,
   TokenMarketSnapshot,
 } from "@/types/api";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
+
+// Strictly in-memory CSRF token populated by authoritative backend auth responses.
+// Never stored in localStorage or sessionStorage.
+let memoryCsrfToken: string | null = null;
+
+export function setMemoryCsrfToken(token: string | null): void {
+  memoryCsrfToken = token && token.trim().length > 0 ? token.trim() : null;
+}
 
 export function getApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
@@ -74,12 +89,17 @@ async function requestJson<T>(
   const method = options.method ?? "GET";
   let response: Response;
   try {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    };
+    if (method !== "GET" && memoryCsrfToken) {
+      headers["X-CSRF-Token"] = memoryCsrfToken;
+    }
     response = await fetch(url, {
       method,
-      headers: {
-        Accept: "application/json",
-        ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
+      headers,
+      credentials: "include",
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       cache: "no-store",
       signal: options.signal,
@@ -320,6 +340,10 @@ export async function fetchReports(
   options: {
     scope?: ReportScope;
     status?: ReportStatus;
+    reportType?: ReportType;
+    visibility?: ReportVisibility;
+    publicationStatus?: PublicationStatus;
+    publicOnly?: boolean;
     mint?: string;
     poolAddress?: string;
     start?: string;
@@ -332,6 +356,10 @@ export async function fetchReports(
   const qs = buildQuery({
     scope: options.scope,
     status: options.status,
+    report_type: options.reportType,
+    visibility: options.visibility,
+    publication_status: options.publicationStatus,
+    public_only: options.publicOnly ? true : undefined,
     mint: options.mint,
     pool_address: options.poolAddress,
     start: options.start,
@@ -340,6 +368,22 @@ export async function fetchReports(
     offset: options.offset ?? 0,
   });
   return requestJson<PaginatedResponse<AiReportSummary>>(`/api/v1/reports${qs}`, options.signal);
+}
+
+export async function fetchEditorialHomepage(
+  options: { signal?: AbortSignal } = {}
+): Promise<EditorialHomepageResponse> {
+  return requestJson<EditorialHomepageResponse>("/api/v1/editorial/homepage", options.signal);
+}
+
+export async function fetchEditorialSection<T = unknown>(
+  sectionName: string,
+  options: { signal?: AbortSignal } = {}
+): Promise<EditorialSectionEnvelope<T>> {
+  return requestJson<EditorialSectionEnvelope<T>>(
+    `/api/v1/editorial/sections/${encodeURIComponent(sectionName)}`,
+    options.signal
+  );
 }
 
 export async function fetchReportDetail(
@@ -425,4 +469,40 @@ export async function publishReportToTelegram(
     `/api/v1/reports/${encodeURIComponent(reportId)}/publish/telegram`,
     { method: "POST", body: { destination } }
   );
+}
+
+// --- V2.4 Administrator Solana Wallet Authentication Endpoints ---
+
+export async function fetchAuthSession(signal?: AbortSignal): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>("/api/v1/auth/session", signal);
+}
+
+export async function requestAuthChallenge(
+  walletAddress: string
+): Promise<AuthChallengeResponse> {
+  return requestJson<AuthChallengeResponse>("/api/v1/auth/challenge", {
+    method: "POST",
+    body: { wallet_address: walletAddress },
+  });
+}
+
+export async function verifyAuthChallenge(payload: {
+  challengeId: string;
+  walletAddress: string;
+  signature: string;
+}): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>("/api/v1/auth/verify", {
+    method: "POST",
+    body: {
+      challenge_id: payload.challengeId,
+      wallet_address: payload.walletAddress,
+      signature: payload.signature,
+    },
+  });
+}
+
+export async function logoutAdminSession(): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>("/api/v1/auth/logout", {
+    method: "POST",
+  });
 }

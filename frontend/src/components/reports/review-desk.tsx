@@ -8,12 +8,15 @@ import {
   ArrowRight,
   CheckCircle2,
   ClipboardCheck,
+  Lock,
   RefreshCw,
   RotateCcw,
   SendHorizontal,
   ShieldAlert,
+  Wallet,
   XCircle,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
 import { DistributionPrep } from "@/components/reports/distribution-prep";
 import { PaginationBar } from "@/components/shared/pagination-bar";
 import { EmptyState, ErrorState, UnavailableValue } from "@/components/shared/state-views";
@@ -62,6 +65,80 @@ const QUEUE_TABS: ReadonlyArray<{ value: "" | ReportStatus; label: string }> = [
 const QUEUE_PAGE_SIZE = 15;
 
 export function ReviewDesk() {
+  const {
+    isAdmin,
+    loading: authLoading,
+    authenticating,
+    error: authError,
+    loginWithPhantom,
+  } = useAuth();
+
+  if (authLoading) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-56 w-full" />
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto max-w-xl py-8">
+        <Card className="border-stone-300 bg-white">
+          <CardHeader className="space-y-2 border-b border-stone-100">
+            <div className="flex items-center gap-2 text-stone-700">
+              <Lock className="h-4 w-4" aria-hidden="true" />
+              <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">
+                Administrator Access Required
+              </span>
+            </div>
+            <CardTitle className="font-serif text-2xl font-medium text-stone-950">
+              Review Desk &amp; Distribution Controls
+            </CardTitle>
+            <CardDescription className="text-xs leading-relaxed text-stone-600">
+              Internal reports, draft review queues, approval decisions, and Telegram distribution
+              controls are restricted to the authorised SMIP Solana administrator wallet.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 pt-5">
+            {authError && (
+              <div
+                role="alert"
+                className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+              >
+                {authError}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                onClick={() => void loginWithPhantom()}
+                disabled={authenticating}
+              >
+                <Wallet className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                {authenticating ? "Waiting for Phantom signature…" : "Connect Phantom Admin Wallet"}
+              </Button>
+              <Link
+                href="/"
+                className="text-xs font-medium text-stone-700 underline-offset-4 hover:underline"
+              >
+                Return to Public Research Edition
+              </Link>
+            </div>
+            <p className="text-[11px] leading-relaxed text-stone-500">
+              Signature-only authentication (SIWS). No blockchain transaction is sent and no gas
+              fees are incurred.
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  return <AuthenticatedReviewDesk />;
+}
+
+function AuthenticatedReviewDesk() {
   const searchParams = useSearchParams();
   const initialReportId = searchParams.get("report");
 

@@ -1,5 +1,5 @@
-import { MarketOverview } from "@/components/overview/market-overview";
+import { EditorialHomepage } from "@/components/editorial/editorial-homepage";
 
 export default function HomePage() {
-  return <MarketOverview />;
+  return <EditorialHomepage />;
 }
