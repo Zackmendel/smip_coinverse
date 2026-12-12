@@ -59,7 +59,13 @@ async def get_pool_coverage_endpoint(
             non_watchlist_discovered_pools_count=snap.discovery.non_watchlist_discovered_pools_count,
         ),
         freshness_and_health=PoolFreshnessAndHealthOut(
-            freshness_sla_minutes=snap.freshness_and_health.freshness_sla_minutes,
+            freshness_tolerance_multiplier=snap.freshness_and_health.freshness_tolerance_multiplier,
+            tier_sla_minutes=snap.freshness_and_health.tier_sla_minutes,
+            operational_pools_count=snap.freshness_and_health.operational_pools_count,
+            operational_statuses=list(snap.freshness_and_health.operational_statuses),
+            excluded_from_freshness_statuses=list(
+                snap.freshness_and_health.excluded_from_freshness_statuses
+            ),
             observed_within_sla=snap.freshness_and_health.observed_within_sla,
             stale_pools=snap.freshness_and_health.stale_pools,
             never_observed_pools=snap.freshness_and_health.never_observed_pools,

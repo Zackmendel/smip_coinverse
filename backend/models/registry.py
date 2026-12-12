@@ -114,6 +114,12 @@ class Pool(Base):
             "probation_expires_at",
             postgresql_where=text("monitoring_status = 'probation'"),
         ),
+        Index(
+            "ix_pools_deep_detail_cursor",
+            "monitoring_tier",
+            "last_deep_detail_attempted_at",
+            postgresql_where=text("monitoring_status IN ('eligible', 'monitored')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -152,6 +158,9 @@ class Pool(Base):
         DateTime(timezone=True), nullable=True
     )
     last_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_deep_detail_attempted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     next_retry_after: Mapped[datetime | None] = mapped_column(

@@ -395,7 +395,11 @@ class PoolDiscoveryCoverageOut(BaseModel):
 
 
 class PoolFreshnessAndHealthOut(BaseModel):
-    freshness_sla_minutes: int
+    freshness_tolerance_multiplier: float
+    tier_sla_minutes: dict[str, int]
+    operational_pools_count: int
+    operational_statuses: list[str]
+    excluded_from_freshness_statuses: list[str]
     observed_within_sla: int
     stale_pools: int
     never_observed_pools: int

@@ -26,6 +26,7 @@ from backend.ingestion.pool_lifecycle import (
     record_pool_observation_failure,
 )
 from backend.ingestion.pool_scheduler import (
+    POOL_INGESTION_ADVISORY_LOCK_KEY,
     POOL_MONITOR_ADVISORY_LOCK_KEY,
     PoolMonitoringPolicy,
     evaluate_tier_assignment,
@@ -312,17 +313,18 @@ async def run_pool_monitoring_job(
                     dex = await upsert_dex(session, slug=res.dex.slug, name=res.dex.name)
                     dex_id = dex.id
 
-                pool_row = await upsert_pool(
-                    session,
-                    pool_address=res.pool.pool_address,
-                    dex_id=dex_id,
-                    network=res.pool.network,
-                    name=res.pool.name,
-                    pool_fee_pct=res.pool.pool_fee_pct,
-                    pool_created_at=res.pool.pool_created_at,
-                )
+                    pool_row = await upsert_pool(
+                        session,
+                        pool_address=res.pool.pool_address,
+                        dex_id=dex_id,
+                        network=res.pool.network,
+                        name=res.pool.name,
+                        pool_fee_pct=res.pool.pool_fee_pct,
+                        pool_created_at=res.pool.pool_created_at,
+                    )
+                    pool_row.last_deep_detail_attempted_at = fetch_started_at
 
-                await upsert_pool_snapshot(
+                    await upsert_pool_snapshot(
                     session,
                     **res.snapshot.to_repository_kwargs(
                         pool_id=pool_row.id,
@@ -361,13 +363,14 @@ async def run_pool_monitoring_job(
             err_msg = f"pool_monitoring_details[{deep_pool.pool_address}]: {type(exc).__name__}: {exc}"
             handle.record_error(err_msg)
             async with ctx.session_factory() as session:
-                await record_pool_observation_failure(
+                failed_pool = await record_pool_observation_failure(
                     session,
                     pool_id=deep_pool.id,
                     attempted_at=fetch_started_at,
                     failure_reason=err_msg,
                     policy=life_policy,
                 )
+                failed_pool.last_deep_detail_attempted_at = fetch_started_at
                 await session.commit()
 
     return PoolMonitoringOutcome(
@@ -389,12 +392,12 @@ async def run_pool_monitoring_locked(
     engine: AsyncEngine,
     ctx: IngestionContext,
     *,
-    lock_key: int = POOL_MONITOR_ADVISORY_LOCK_KEY,
+    lock_key: int = POOL_INGESTION_ADVISORY_LOCK_KEY,
 ) -> tuple[bool, JobExecutionSummary | None]:
-    """Execute `pool_monitoring` under a PostgreSQL session advisory lock.
+    """Execute `pool_monitoring` under the shared pool-ingestion PostgreSQL advisory lock.
 
-    Prevents overlapping concurrent monitoring cycles from issuing duplicate
-    provider requests or racing on scheduling/lifecycle updates.
+    Prevents overlapping concurrent monitoring runs AND prevents overlap with V1
+    `pools` / `pool_details` jobs that mutate the same pool snapshots and lifecycle state.
     Returns `(lock_acquired, summary_or_none)`.
     """
     from backend.pipeline.locks import acquire_pipeline_lock

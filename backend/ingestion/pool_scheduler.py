@@ -30,10 +30,12 @@ from backend.ingestion.timestamps import require_utc_datetime
 from backend.models.registry import Pool
 from backend.providers.onchain import MAX_MULTI_POOL_ADDRESSES
 
-# Stable 64-bit PostgreSQL session advisory lock key for pool monitoring cycles.
-# Distinct from PIPELINE_ADVISORY_LOCK_KEY so manual/controlled monitoring runs
-# can coordinate concurrency safely without interfering with V1 pipeline runs.
-POOL_MONITOR_ADVISORY_LOCK_KEY: int = 0x534D4950_00020102
+# Stable 64-bit PostgreSQL session advisory lock key shared across pool-mutating
+# ingestion jobs (`pool_monitoring`, `pools`, `pool_details`) so conflicting pool
+# writes cannot overlap while unrelated jobs (`market`, `news`, `supply`, `holders`)
+# remain unblocked.
+POOL_INGESTION_ADVISORY_LOCK_KEY: int = 0x534D4950_00020102
+POOL_MONITOR_ADVISORY_LOCK_KEY: int = POOL_INGESTION_ADVISORY_LOCK_KEY
 
 _EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -183,6 +185,20 @@ def _staleness_sort_key(pool: Pool) -> tuple[bool, datetime, bool, datetime, str
     )
 
 
+def _deep_detail_sort_key(pool: Pool) -> tuple[bool, datetime, str]:
+    """Deterministic staleness-first sort key for deep-detail rotation.
+
+    Uses `last_deep_detail_attempted_at` exclusively so ordinary batched multi-pool
+    observations (`last_attempted_at` / `last_observed_at`) never reset or starve
+    deep-detail rotation among eligible Tier 1 and Tier 2 pools.
+    """
+    return (
+        pool.last_deep_detail_attempted_at is not None,
+        pool.last_deep_detail_attempted_at or _EPOCH_UTC,
+        str(pool.id),
+    )
+
+
 def plan_monitoring_cycle(
     candidates: Sequence[Pool],
     *,
@@ -265,14 +281,16 @@ def plan_monitoring_cycle(
         for i in range(0, len(all_selected), MAX_MULTI_POOL_ADDRESSES)
     ]
 
-    # Deep-detail selection: strictly Tier 1 and Tier 2 (never Tier 3 probation).
+    # Deep-detail selection: strictly Tier 1 and Tier 2 (never Tier 3 probation),
+    # sorted by independent `last_deep_detail_attempted_at` so batched multi-pool
+    # observations never reset deep-detail rotation or starve peers.
     deep_detail_selected: list[Pool] = []
     seen_deep_ids: set[uuid.UUID] = set()
     deep_budget = policy.max_deep_details_per_cycle
 
     if deep_budget > 0:
-        t1_candidates = selected_by_tier[1]
-        t2_candidates = selected_by_tier[2]
+        t1_candidates = sorted(selected_by_tier[1], key=_deep_detail_sort_key)
+        t2_candidates = sorted(selected_by_tier[2], key=_deep_detail_sort_key)
 
         # Reserved deep-detail allocation for Tier 1 then Tier 2.
         t1_take = min(policy.tier1_deep_detail_reserved, deep_budget, len(t1_candidates))

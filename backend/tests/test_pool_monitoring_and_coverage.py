@@ -15,12 +15,14 @@ from backend.config import DatabaseSettings, get_database_settings
 from backend.db.session import create_engine_from_url, create_session_factory
 from backend.ingestion.context import IngestionContext
 from backend.ingestion.jobs import ALL_JOBS_ORDER, JOB_REGISTRY
+from backend.ingestion.jobs.pool_details import run_pool_details_job
 from backend.ingestion.jobs.pool_monitoring import (
     run_pool_monitoring_job,
     run_pool_monitoring_locked,
 )
 from backend.ingestion.pool_lifecycle import PoolLifecyclePolicy
 from backend.ingestion.pool_scheduler import (
+    POOL_INGESTION_ADVISORY_LOCK_KEY,
     POOL_MONITOR_ADVISORY_LOCK_KEY,
     PoolMonitoringPolicy,
     evaluate_tier_assignment,
@@ -66,6 +68,7 @@ def _make_pool(
     discovery_source: str = "geckoterminal_trending_pools",
     last_observed_at: datetime | None = None,
     last_attempted_at: datetime | None = None,
+    last_deep_detail_attempted_at: datetime | None = None,
     next_retry_after: datetime | None = None,
 ) -> Pool:
     return Pool(
@@ -77,6 +80,7 @@ def _make_pool(
         monitoring_tier=tier,
         last_observed_at=last_observed_at,
         last_attempted_at=last_attempted_at,
+        last_deep_detail_attempted_at=last_deep_detail_attempted_at,
         next_retry_after=next_retry_after,
         probation_observation_count=0,
         consecutive_failures=0,
@@ -270,9 +274,90 @@ def test_staleness_rotation_backoff_yielding_and_deterministic_cycles() -> None:
 
     # Simulate cycle 1 updating p2.last_attempted_at = now -> next cycle rotates p3 ahead of p2.
     p2.last_attempted_at = now
+    p2.last_deep_detail_attempted_at = now
     plan_next = plan_monitoring_cycle([p2, p3, p4], now_utc=now + timedelta(minutes=1), policy=small_policy)
     assert plan_next.tier2_pools[0].id == p3.id
     assert plan_next.deep_detail_pools[0].id == p3.id
+
+
+def test_deep_detail_rotation_across_multiple_cycles_without_starvation() -> None:
+    """Prove all eligible pools rotate through deep-detail selection across cycles even when batched together."""
+    t0 = datetime(2026, 12, 12, 18, 0, tzinfo=timezone.utc)
+    policy = PoolMonitoringPolicy(
+        tier1_cadence_minutes=15,
+        max_multi_pool_requests_per_cycle=1,
+        tier1_reserved_slots=10,
+        tier2_reserved_slots=10,
+        tier3_reserved_slots=10,
+        max_deep_details_per_cycle=2,
+        tier1_deep_detail_reserved=2,
+        tier2_deep_detail_reserved=0,
+    )
+    t1_pools = [_make_pool(idx=i, status="monitored", tier=1) for i in range(1, 6)]
+    t3_probation = _make_pool(idx=99, status="probation", tier=3)
+    all_pools = [*t1_pools, t3_probation]
+
+    deep_history: list[list[uuid.UUID]] = []
+    for cycle in range(3):
+        cycle_now = t0 + timedelta(minutes=15 * cycle)
+        plan = plan_monitoring_cycle(all_pools, now_utc=cycle_now, policy=policy)
+        # All 5 Tier 1 pools get identical batched observation timestamps every cycle.
+        for p in plan.tier1_pools:
+            p.last_attempted_at = cycle_now
+            p.last_observed_at = cycle_now
+        # Only the 2 selected deep-detail pools advance `last_deep_detail_attempted_at`.
+        assert t3_probation.id not in {p.id for p in plan.deep_detail_pools}
+        deep_ids = [p.id for p in plan.deep_detail_pools]
+        deep_history.append(deep_ids)
+        for p in plan.deep_detail_pools:
+            p.last_deep_detail_attempted_at = cycle_now
+
+    # Cycle 1 -> [p1, p2], Cycle 2 -> [p3, p4], Cycle 3 -> [p5, p1]: zero starvation!
+    assert deep_history[0] == [t1_pools[0].id, t1_pools[1].id]
+    assert deep_history[1] == [t1_pools[2].id, t1_pools[3].id]
+    assert deep_history[2] == [t1_pools[4].id, t1_pools[0].id]
+    assert {pid for batch in deep_history for pid in batch} == {p.id for p in t1_pools}
+
+
+def test_tier_cadence_enforcement_and_custom_configuration() -> None:
+    """Verify due-time enforcement for Tier 1 (15m), Tier 2 (30m), Tier 3 (60m), and custom configs."""
+    now = datetime(2026, 12, 12, 18, 0, tzinfo=timezone.utc)
+    default_policy = PoolMonitoringPolicy(
+        tier1_cadence_minutes=15,
+        tier2_cadence_minutes=30,
+        tier3_cadence_minutes=60,
+    )
+
+    t1_not_due = _make_pool(idx=1, status="monitored", tier=1, last_observed_at=now - timedelta(minutes=14))
+    t1_due = _make_pool(idx=2, status="monitored", tier=1, last_observed_at=now - timedelta(minutes=15))
+    t2_not_due = _make_pool(idx=3, status="eligible", tier=2, last_observed_at=now - timedelta(minutes=29))
+    t2_due = _make_pool(idx=4, status="eligible", tier=2, last_observed_at=now - timedelta(minutes=30))
+    t3_not_due = _make_pool(idx=5, status="probation", tier=3, last_observed_at=now - timedelta(minutes=59))
+    t3_due = _make_pool(idx=6, status="probation", tier=3, last_observed_at=now - timedelta(minutes=60))
+
+    plan = plan_monitoring_cycle(
+        [t1_not_due, t1_due, t2_not_due, t2_due, t3_not_due, t3_due],
+        now_utc=now,
+        policy=default_policy,
+    )
+    assert [p.id for p in plan.tier1_pools] == [t1_due.id]
+    assert [p.id for p in plan.tier2_pools] == [t2_due.id]
+    assert [p.id for p in plan.tier3_pools] == [t3_due.id]
+    assert plan.skipped_not_due_count == 3
+
+    # Custom tighter cadences (T1=10m, T2=20m, T3=45m) make all 6 pools due.
+    custom_policy = PoolMonitoringPolicy(
+        tier1_cadence_minutes=10,
+        tier2_cadence_minutes=20,
+        tier3_cadence_minutes=45,
+    )
+    plan_custom = plan_monitoring_cycle(
+        [t1_not_due, t1_due, t2_not_due, t2_due, t3_not_due, t3_due],
+        now_utc=now,
+        policy=custom_policy,
+    )
+    assert plan_custom.total_selected == 6
+    assert plan_custom.skipped_not_due_count == 0
 
 
 # ---------------------------------------------------------------------------
@@ -300,7 +385,22 @@ async def test_coverage_pools_api_empty_db_and_non_exhaustive_metadata(
             lifecycle=PoolLifecycleCounts(0, 0, 0, 0, 0, 0, 0),
             tiers=PoolTierCounts(0, 0, 0, 0),
             discovery=PoolDiscoveryCoverage({}, 0, 0, 0, 0),
-            freshness_and_health=PoolFreshnessAndHealth(60, 0, 0, 0, 0, 0, None, None, 0, 0),
+            freshness_and_health=PoolFreshnessAndHealth(
+                2.0,
+                {"tier_1": 30, "tier_2": 60, "tier_3": 120},
+                0,
+                ("probation", "eligible", "monitored"),
+                ("discovered", "inactive", "excluded"),
+                0,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                0,
+                0,
+            ),
             configured_limits=PoolConfiguredLimits(
                 ("trending_pools", "new_pools"), 2, 100, 100, 6, 3, 60, 90, 30, 15, 30, 60
             ),
@@ -336,6 +436,7 @@ async def test_pool_monitoring_partial_responses_concurrency_lock_and_coverage_p
     engine = create_engine_from_url(db_settings.require_database_url())
     session_factory = create_session_factory(engine)
     test_addrs = [MON_POOL_1, MON_POOL_2, MON_POOL_3, MON_POOL_4, MON_POOL_5]
+    created_run_ids: list[uuid.UUID] = []
 
     fixture_details = parse_json_decimal(
         (FIXTURES_DIR / "onchain_pool_details_and_trades.json").read_text()
@@ -476,6 +577,7 @@ async def test_pool_monitoring_partial_responses_concurrency_lock_and_coverage_p
         acquired, summary = await run_pool_monitoring_locked(engine, ctx)
         assert acquired is True
         assert summary is not None
+        created_run_ids.append(summary.run_id)
         assert summary.status == "success"
 
         # Tier 3 probation pool must NEVER receive deep-detail calls.
@@ -537,12 +639,157 @@ async def test_pool_monitoring_partial_responses_concurrency_lock_and_coverage_p
         assert api_body["is_exhaustive"] is False
         assert api_body["lifecycle"]["total_pools"] >= 4
         assert api_body["freshness_and_health"]["under_retry_backoff"] >= 1
+        assert api_body["freshness_and_health"]["tier_sla_minutes"] == {
+            "tier_1": 30,
+            "tier_2": 60,
+            "tier_3": 120,
+        }
+        assert api_body["freshness_and_health"]["operational_pools_count"] == (
+            api_body["freshness_and_health"]["observed_within_sla"]
+            + api_body["freshness_and_health"]["stale_pools"]
+            + api_body["freshness_and_health"]["never_observed_pools"]
+        )
+
+        # 4. Verify shared advisory lock prevents V1 `pool_details` from overlapping `pool_monitoring`.
+        from backend.ingestion.watchlist import load_watchlist
+
+        details_ctx = IngestionContext(
+            session_factory=session_factory,
+            watchlist=load_watchlist(),
+            onchain=mock_onchain,
+        )
+        prior_detail_calls = len(mock_onchain.detail_calls)
+        async with acquire_pipeline_lock(engine, lock_key=POOL_INGESTION_ADVISORY_LOCK_KEY) as held:
+            assert held is True
+            blocked_summary = await run_ingestion_job(
+                details_ctx,
+                job_name="pool_details",
+                source="onchain",
+                job_fn=run_pool_details_job,
+            )
+            created_run_ids.append(blocked_summary.run_id)
+            assert blocked_summary.status == "failed"
+            assert any("pool ingestion lock is held" in e for e in blocked_summary.errors)
+            assert len(mock_onchain.detail_calls) == prior_detail_calls
 
     finally:
         async with session_factory() as session:
             await session.execute(delete(Pool).where(Pool.pool_address.in_(test_addrs)))
-            await session.execute(
-                delete(IngestionRun).where(IngestionRun.job_name == "pool_monitoring")
+            if created_run_ids:
+                await session.execute(
+                    delete(IngestionRun).where(IngestionRun.id.in_(created_run_ids))
+                )
+            await session.commit()
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_coverage_tier_specific_freshness_slas_and_exclusions_pg() -> None:
+    """Verify tier-specific SLAs (T1=30m, T2=60m, T3=120m) and exclusion of inactive/excluded from freshness."""
+    db_settings = get_database_settings()
+    engine = create_engine_from_url(db_settings.require_database_url())
+    session_factory = create_session_factory(engine)
+    test_addrs = [MON_POOL_1, MON_POOL_2, MON_POOL_3, MON_POOL_4, MON_POOL_5]
+    created_run_ids: list[uuid.UUID] = []
+
+    try:
+        async with session_factory() as session:
+            await session.execute(delete(Pool).where(Pool.pool_address.in_(test_addrs)))
+            await session.commit()
+
+        now = datetime.now(timezone.utc)
+        async with session_factory() as session:
+            base_cov = await collect_pool_coverage(session, now_utc=now, settings=db_settings)
+            dex = await upsert_dex(session, slug="raydium", name="Raydium")
+
+            # Tier 1 at 45m old -> STALE (> 30m T1 SLA).
+            p1 = await upsert_pool(
+                session,
+                pool_address=MON_POOL_1,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_trending_pools",
+                discovered_at=now - timedelta(hours=2),
+                monitoring_status="monitored",
+                monitoring_tier=1,
             )
+            p1.last_observed_at = now - timedelta(minutes=45)
+
+            # Tier 2 at 45m old -> FRESH (<= 60m T2 SLA).
+            p2 = await upsert_pool(
+                session,
+                pool_address=MON_POOL_2,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_trending_pools",
+                discovered_at=now - timedelta(hours=2),
+                monitoring_status="monitored",
+                monitoring_tier=2,
+            )
+            p2.last_observed_at = now - timedelta(minutes=45)
+
+            # Tier 3 probation at 90m old -> FRESH (<= 120m T3 SLA).
+            p3 = await upsert_pool(
+                session,
+                pool_address=MON_POOL_3,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_new_pools",
+                discovered_at=now - timedelta(hours=2),
+                monitoring_status="probation",
+                monitoring_tier=3,
+            )
+            p3.last_observed_at = now - timedelta(minutes=90)
+
+            # Active eligible pool never observed -> counted in `never_observed_pools`.
+            await upsert_pool(
+                session,
+                pool_address=MON_POOL_4,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_new_pools",
+                discovered_at=now - timedelta(hours=2),
+                monitoring_status="eligible",
+                monitoring_tier=2,
+            )
+
+            # Inactive pool 10 days old -> EXCLUDED from stale operational denominator, kept in lifecycle.
+            p5 = await upsert_pool(
+                session,
+                pool_address=MON_POOL_5,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_new_pools",
+                discovered_at=now - timedelta(days=10),
+                monitoring_status="inactive",
+                monitoring_tier=None,
+            )
+            p5.last_observed_at = now - timedelta(days=10)
+            await session.commit()
+
+            after_cov = await collect_pool_coverage(session, now_utc=now, settings=db_settings)
+            assert after_cov.lifecycle.total_pools - base_cov.lifecycle.total_pools == 5
+            assert after_cov.lifecycle.inactive - base_cov.lifecycle.inactive == 1
+            # Only 4 of the 5 added pools are operational (p5 inactive is excluded from freshness).
+            assert (
+                after_cov.freshness_and_health.operational_pools_count
+                - base_cov.freshness_and_health.operational_pools_count
+                == 4
+            )
+            # p2 (T2 @ 45m) + p3 (T3 @ 90m) = 2 fresh; p1 (T1 @ 45m) = 1 stale; p4 = 1 never observed.
+            assert (
+                after_cov.freshness_and_health.observed_within_sla
+                - base_cov.freshness_and_health.observed_within_sla
+                == 2
+            )
+            assert (
+                after_cov.freshness_and_health.stale_pools
+                - base_cov.freshness_and_health.stale_pools
+                == 1
+            )
+            assert (
+                after_cov.freshness_and_health.never_observed_pools
+                - base_cov.freshness_and_health.never_observed_pools
+                == 1
+            )
+    finally:
+        async with session_factory() as session:
+            await session.execute(delete(Pool).where(Pool.pool_address.in_(test_addrs)))
             await session.commit()
         await engine.dispose()

@@ -46,7 +46,11 @@ class PoolDiscoveryCoverage:
 
 @dataclass(frozen=True, slots=True)
 class PoolFreshnessAndHealth:
-    freshness_sla_minutes: int
+    freshness_tolerance_multiplier: float
+    tier_sla_minutes: dict[str, int]
+    operational_pools_count: int
+    operational_statuses: tuple[str, ...]
+    excluded_from_freshness_statuses: tuple[str, ...]
     observed_within_sla: int
     stale_pools: int
     never_observed_pools: int
@@ -95,8 +99,13 @@ async def collect_pool_coverage(
     """Compute actual pool discovery, lifecycle, tier, freshness, and health metrics from PostgreSQL."""
     cfg = settings or get_database_settings()
     now = require_utc_datetime(now_utc or datetime.now(timezone.utc), field_name="now_utc")
-    sla_minutes = cfg.pool_monitor_freshness_sla_minutes
-    sla_cutoff = now - timedelta(minutes=sla_minutes)
+    mult = float(cfg.pool_monitor_freshness_tolerance_multiplier)
+    tier1_sla_min = max(1, int(round(cfg.pool_monitor_tier1_cadence_minutes * mult)))
+    tier2_sla_min = max(1, int(round(cfg.pool_monitor_tier2_cadence_minutes * mult)))
+    tier3_sla_min = max(1, int(round(cfg.pool_monitor_tier3_cadence_minutes * mult)))
+    t1_cutoff = now - timedelta(minutes=tier1_sla_min)
+    t2_cutoff = now - timedelta(minutes=tier2_sla_min)
+    t3_cutoff = now - timedelta(minutes=tier3_sla_min)
     cutoff_1h = now - timedelta(hours=1)
 
     # 1. Lifecycle counts via GROUP BY monitoring_status.
@@ -167,29 +176,34 @@ async def collect_pool_coverage(
         non_watchlist_discovered_pools_count=non_watchlist_discovered_pools_count,
     )
 
-    # 4. Freshness, backoff, and provider failure health (single aggregate query over pools).
+    # 4. Tier-specific operational freshness, backoff, and failure health.
+    # Operational freshness denominator includes ONLY active lifecycle states:
+    # (`probation`, `eligible`, `monitored`). `discovered`, `inactive`, and `excluded`
+    # pools are excluded from freshness/stale counts while retained in `lifecycle`.
+    # Each active pool is evaluated against its own tier SLA:
+    # - Tier 1 (or watchlist_seed unassigned): tier1_cadence * tolerance_multiplier
+    # - Tier 3 (probation):                    tier3_cadence * tolerance_multiplier
+    # - Tier 2 (other eligible/monitored):     tier2_cadence * tolerance_multiplier
     active_cond = Pool.monitoring_status.in_(tuple(SELECTABLE_MONITORING_STATUSES))
+    is_probation = Pool.monitoring_status == "probation"
+    is_tier1 = (~is_probation) & (
+        (Pool.monitoring_tier == 1)
+        | (Pool.monitoring_tier.is_(None) & (Pool.discovery_source == "watchlist_seed"))
+    )
+    is_tier2 = (~is_probation) & (~is_tier1)
+
+    fresh_cond = active_cond & Pool.last_observed_at.is_not(None) & (
+        (is_tier1 & (Pool.last_observed_at >= t1_cutoff))
+        | (is_tier2 & (Pool.last_observed_at >= t2_cutoff))
+        | (is_probation & (Pool.last_observed_at >= t3_cutoff))
+    )
+    stale_cond = active_cond & Pool.last_observed_at.is_not(None) & (~fresh_cond)
+
     health_row = (
         await session.execute(
             select(
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (active_cond & Pool.last_observed_at.is_not(None) & (Pool.last_observed_at >= sla_cutoff), 1),
-                            else_=0,
-                        )
-                    ),
-                    0,
-                ),
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (active_cond & Pool.last_observed_at.is_not(None) & (Pool.last_observed_at < sla_cutoff), 1),
-                            else_=0,
-                        )
-                    ),
-                    0,
-                ),
+                func.coalesce(func.sum(case((fresh_cond, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((stale_cond, 1), else_=0)), 0),
                 func.coalesce(
                     func.sum(
                         case(
@@ -247,11 +261,23 @@ async def collect_pool_coverage(
         ).scalar_one()
     )
 
+    observed_within_sla = int(health_row[0])
+    stale_pools = int(health_row[1])
+    never_observed_pools = int(health_row[2])
+
     freshness_and_health = PoolFreshnessAndHealth(
-        freshness_sla_minutes=sla_minutes,
-        observed_within_sla=int(health_row[0]),
-        stale_pools=int(health_row[1]),
-        never_observed_pools=int(health_row[2]),
+        freshness_tolerance_multiplier=mult,
+        tier_sla_minutes={
+            "tier_1": tier1_sla_min,
+            "tier_2": tier2_sla_min,
+            "tier_3": tier3_sla_min,
+        },
+        operational_pools_count=observed_within_sla + stale_pools + never_observed_pools,
+        operational_statuses=("probation", "eligible", "monitored"),
+        excluded_from_freshness_statuses=("discovered", "inactive", "excluded"),
+        observed_within_sla=observed_within_sla,
+        stale_pools=stale_pools,
+        never_observed_pools=never_observed_pools,
         under_retry_backoff=int(health_row[3]),
         with_consecutive_failures=int(health_row[4]),
         latest_observation_at=health_row[5],

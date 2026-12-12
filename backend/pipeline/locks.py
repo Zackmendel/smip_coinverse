@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import logging
 import uuid
 from sqlalchemy import select, text, update
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from backend.models.provenance import IngestionRun, PipelineRun, ReportTriggerClaim
 
@@ -15,6 +15,11 @@ logger = logging.getLogger(__name__)
 # Stable 64-bit signed PostgreSQL advisory lock key for SMIP Phase 5.1 pipeline coordination.
 # Hex 0x534D4950_00050001 encodes ASCII "SMIP" + milestone 5.1 (5999535284065140737).
 PIPELINE_ADVISORY_LOCK_KEY: int = 0x534D4950_00050001
+
+# Shared advisory lock key for pool-mutating ingestion jobs (`pool_monitoring`,
+# `pools`, `pool_details`) so conflicting pool writes cannot overlap while
+# unrelated jobs (`market`, `news`, `supply`, `holders`) remain unblocked.
+POOL_INGESTION_ADVISORY_LOCK_KEY: int = 0x534D4950_00020102
 
 
 @asynccontextmanager
@@ -55,6 +60,32 @@ async def acquire_pipeline_lock(
                         "Unable to explicitly unlock advisory lock %s (session likely closed).",
                         lock_key,
                     )
+
+
+@asynccontextmanager
+async def acquire_pool_ingestion_lock(
+    session_factory: async_sessionmaker[AsyncSession] | None,
+    *,
+    engine: AsyncEngine | None = None,
+    lock_key: int = POOL_INGESTION_ADVISORY_LOCK_KEY,
+) -> AsyncIterator[bool]:
+    """Acquire the shared pool-ingestion advisory lock when a PostgreSQL AsyncEngine is available.
+
+    In offline unit tests with mock session factories (no AsyncEngine bound), yields True
+    without requiring a live database connection.
+    """
+    resolved_engine = engine
+    if resolved_engine is None and session_factory is not None:
+        kw = getattr(session_factory, "kw", None)
+        if isinstance(kw, dict):
+            bound = kw.get("bind")
+            if isinstance(bound, AsyncEngine):
+                resolved_engine = bound
+    if resolved_engine is None:
+        yield True
+        return
+    async with acquire_pipeline_lock(resolved_engine, lock_key=lock_key) as acquired:
+        yield acquired
 
 
 def _extract_owned_ingestion_run_ids(metadata_json: object) -> list[uuid.UUID]:

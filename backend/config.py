@@ -85,6 +85,7 @@ class DatabaseSettings(BaseSettings):
     pool_monitor_tier1_deep_detail_reserved: int = Field(default=2, ge=0, le=20)
     pool_monitor_tier2_deep_detail_reserved: int = Field(default=1, ge=0, le=20)
     pool_monitor_freshness_sla_minutes: int = Field(default=60, ge=5, le=1440)
+    pool_monitor_freshness_tolerance_multiplier: float = Field(default=2.0, ge=1.0, le=5.0)
 
     @property
     def gemini_configured(self) -> bool:
