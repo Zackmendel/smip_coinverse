@@ -12,6 +12,7 @@ from backend.reporting.evidence_selector import select_evidence_package
 from backend.reporting.gemini_client import PROMPT_VERSION
 from backend.reporting.schemas import (
     EvidencePackage,
+    GeminiUsageMetadata,
     GeneratedReportContent,
     ReportScope,
     validate_report_against_evidence,
@@ -30,6 +31,7 @@ class PersistedReportResult:
     evidence_count: int
     cited_evidence_ids: tuple[str, ...]
     report: GeneratedReportContent
+    usage_metadata: GeminiUsageMetadata | None = None
 
 
 async def generate_and_persist_report(
@@ -67,6 +69,8 @@ async def generate_and_persist_report(
             )
 
     generated: GeneratedReportContent = await gemini_client.generate_report(package)
+    raw_usage = getattr(gemini_client, "last_usage_metadata", None)
+    usage_metadata = raw_usage if isinstance(raw_usage, GeminiUsageMetadata) else None
     cited_ids = validate_report_against_evidence(generated, package)
 
     model_name = getattr(gemini_client, "model_name", "unknown")
@@ -83,6 +87,8 @@ async def generate_and_persist_report(
     report_payload["latest_evidence_at"] = (
         package.latest_evidence_at.isoformat() if package.latest_evidence_at else None
     )
+    if usage_metadata is not None:
+        report_payload["llm_usage"] = usage_metadata.to_dict()
     existing_lims = list(report_payload.get("limitations", []))
     for gap in package.data_gaps:
         if gap not in existing_lims:
@@ -137,4 +143,5 @@ async def generate_and_persist_report(
             evidence_count=len(package.items),
             cited_evidence_ids=tuple(cited_ids),
             report=generated,
+            usage_metadata=usage_metadata,
         )

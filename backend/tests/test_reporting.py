@@ -19,10 +19,12 @@ from backend.reporting import (
     EvidenceItem,
     EvidencePackage,
     GeminiReportClient,
+    GeminiUsageMetadata,
     GeneratedReportContent,
     NumericClaim,
     ReportGenerationError,
     ReportValidationError,
+    extract_gemini_usage_metadata,
     extract_statement_numbers,
     generate_and_persist_report,
     max_display_rounding_tolerance,
@@ -520,6 +522,483 @@ async def test_gemini_client_sends_key_in_header_not_url_and_parses_structured_j
     assert len(seen) == 1
     assert seen[0].headers.get("x-goog-api-key") == "test-gemini-secret-key"
     assert "test-gemini-secret-key" not in str(seen[0].url)
+    assert client.last_usage_metadata is None
+
+
+# ---------------------------------------------------------------------------
+# Phase 6.3 regression tests: high-precision NumericClaim & Gemini usage metadata
+# ---------------------------------------------------------------------------
+
+
+def _high_precision_pool_package(*, report_freshness: str = "current") -> EvidencePackage:
+    exact_price = "57.256180299785384333086570218"
+    item = EvidenceItem(
+        evidence_id="EV-001",
+        evidence_type="pool_snapshot",
+        source="onchain",
+        record_id="231",
+        observed_at=T0,
+        ingested_at=T0,
+        ingestion_run_id=None,
+        raw_api_response_id=666,
+        source_url=None,
+        snapshot={
+            "pool_base_price_usd": exact_price,
+            "pool_liquidity_usd": "9341015.1896",
+            "price_change_24h_pct": "-4.665",
+            "buys_24h": 22742,
+        },
+    )
+    return EvidencePackage(
+        scope="asset",
+        as_of=T0,
+        subject_label="SOL",
+        asset_id=None,
+        pool_id=None,
+        items=(item,),
+        data_gaps=("Data is stale." if report_freshness == "historical_stale" else "Limited history.",),
+        report_freshness=report_freshness,  # type: ignore[arg-type]
+        latest_evidence_at=T0,
+        earliest_evidence_at=T0,
+    )
+
+
+def test_phase_6_3_exact_27_decimal_evidence_with_display_precision_4_accepted() -> None:
+    exact_price = "57.256180299785384333086570218"
+    pkg = _high_precision_pool_package()
+
+    # 1a. Exact 27-decimal NumericClaim value with display_precision=4 and exact statement display
+    exact_stmt_report = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement=f"Raydium SOL/USDC base price was ${exact_price} in the pool snapshot.",
+            numeric_claims=[
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": exact_price,
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": 4,
+                }
+            ],
+        )
+    )
+    assert validate_report_against_evidence(exact_stmt_report, pkg) == ["EV-001"]
+
+    # 1b. Exact 27-decimal NumericClaim value with display_precision=4 and correctly rounded 4-dp prose
+    rounded_stmt_report = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="Raydium SOL/USDC base price was $57.2562 in the pool snapshot.",
+            numeric_claims=[
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": exact_price,
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": 4,
+                }
+            ],
+        )
+    )
+    assert validate_report_against_evidence(rounded_stmt_report, pkg) == ["EV-001"]
+
+
+def test_phase_6_3_incorrect_final_digit_of_27_decimal_value_rejected() -> None:
+    wrong_last_digit = "57.256180299785384333086570219"
+    pkg = _high_precision_pool_package()
+
+    bad_report = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="Raydium SOL/USDC base price was $57.2562 in the pool snapshot.",
+            numeric_claims=[
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": wrong_last_digit,
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": 4,
+                }
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="exact match required"):
+        validate_report_against_evidence(bad_report, pkg)
+
+
+def test_phase_6_3_four_decimal_display_rounding_accepted_and_misrounding_rejected() -> None:
+    exact_price = "57.256180299785384333086570218"
+    pkg = _high_precision_pool_package()
+
+    # Correctly rounded 4-decimal NumericClaim value -> ACCEPTED
+    rounded_claim_ok = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="Raydium SOL/USDC base price was $57.2562 in the pool snapshot.",
+            numeric_claims=[
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": "57.2562",
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": 4,
+                }
+            ],
+        )
+    )
+    assert validate_report_against_evidence(rounded_claim_ok, pkg) == ["EV-001"]
+
+    # Incorrectly rounded 4-decimal NumericClaim value ($57.2561 vs 57.256180...) -> REJECTED
+    rounded_claim_bad = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="Raydium SOL/USDC base price was $57.2561 in the pool snapshot.",
+            numeric_claims=[
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": "57.2561",
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": 4,
+                }
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="NumericClaim mismatch"):
+        validate_report_against_evidence(rounded_claim_bad, pkg)
+
+    # Incorrectly rounded statement prose against exact 27-decimal claim -> REJECTED
+    misrounded_prose = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="Raydium SOL/USDC base price was $57.2561 in the pool snapshot.",
+            numeric_claims=[
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": exact_price,
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": 4,
+                }
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="not matching any validated NumericClaim"):
+        validate_report_against_evidence(misrounded_prose, pkg)
+
+
+def test_phase_6_3_bounds_counts_percentages_units_and_stale_guardrails_intact() -> None:
+    exact_price = "57.256180299785384333086570218"
+    pkg = _high_precision_pool_package()
+
+    # display_precision bound (0..18) still enforced independently of evidence precision
+    with pytest.raises(ValidationError):
+        NumericClaim.model_validate(
+            {
+                "metric": "p",
+                "value": exact_price,
+                "unit": "usd",
+                "evidence_id": "EV-001",
+                "evidence_field": "pool_base_price_usd",
+                "display_precision": 27,
+            }
+        )
+
+    # Count, percentage, and ordinary USD price validation remain strict
+    multi_ok = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="Raydium recorded 22,742 buys, $9,341,015.19 liquidity, and -4.67% 24-hour price change.",
+            numeric_claims=[
+                {"metric": "buys", "value": "22742", "unit": "count", "evidence_id": "EV-001", "evidence_field": "buys_24h", "display_precision": 0},
+                {"metric": "liq", "value": "9341015.1896", "unit": "usd", "evidence_id": "EV-001", "evidence_field": "pool_liquidity_usd", "display_precision": 2},
+                {"metric": "chg", "value": "-4.665", "unit": "percent", "evidence_id": "EV-001", "evidence_field": "price_change_24h_pct", "display_precision": 2},
+            ],
+        )
+    )
+    assert validate_report_against_evidence(multi_ok, pkg) == ["EV-001"]
+
+    # Unsupported field & wrong unit still rejected
+    bad_field = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="SOL price was $57.2562.",
+            numeric_claims=[
+                {"metric": "p", "value": exact_price, "unit": "usd", "evidence_id": "EV-001", "evidence_field": "unknown_price_field", "display_precision": 4}
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="unsupported evidence_field"):
+        validate_report_against_evidence(bad_field, pkg)
+
+    bad_unit = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="SOL price was 57.2562%.",
+            numeric_claims=[
+                {"metric": "p", "value": exact_price, "unit": "percent", "evidence_id": "EV-001", "evidence_field": "pool_base_price_usd", "display_precision": 4}
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="unit mismatch"):
+        validate_report_against_evidence(bad_unit, pkg)
+
+    # Stale-report numeric and temporal restrictions remain intact with high-precision evidence
+    stale_pkg = _high_precision_pool_package(report_freshness="historical_stale")
+    stale_high_conf = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            report_freshness="historical_stale",
+            confidence="high",
+            statement="Raydium SOL/USDC base price was $57.2562 in the historical snapshot.",
+            numeric_claims=[
+                {"metric": "p", "value": exact_price, "unit": "usd", "evidence_id": "EV-001", "evidence_field": "pool_base_price_usd", "display_precision": 4}
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="confidence='low'"):
+        validate_report_against_evidence(stale_high_conf, stale_pkg)
+
+    stale_valid = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            report_freshness="historical_stale",
+            confidence="low",
+            statement="Raydium SOL/USDC base price was $57.2562 in the historical snapshot.",
+            numeric_claims=[
+                {"metric": "p", "value": exact_price, "unit": "usd", "evidence_id": "EV-001", "evidence_field": "pool_base_price_usd", "display_precision": 4}
+            ],
+        )
+    )
+    assert validate_report_against_evidence(stale_valid, stale_pkg) == ["EV-001"]
+
+
+@pytest.mark.asyncio
+async def test_phase_6_3_gemini_usage_metadata_capture_and_missing_safe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API", "test-gemini-secret-key")
+    settings = DatabaseSettings(_env_file=None)
+
+    # 1. Helper extracts token counts and modelVersion cleanly; ignores bools/missing
+    extracted = extract_gemini_usage_metadata(
+        {
+            "modelVersion": "gemini-3.8-flash",
+            "usageMetadata": {
+                "promptTokenCount": 1450,
+                "candidatesTokenCount": 512,
+                "totalTokenCount": 1962,
+            },
+        },
+        model_name="fallback-model",
+    )
+    assert extracted == GeminiUsageMetadata(
+        model_name="gemini-3.8-flash",
+        prompt_token_count=1450,
+        candidates_token_count=512,
+        total_token_count=1962,
+    )
+    assert extract_gemini_usage_metadata({}, model_name="gemini-3.8-flash") is None
+    assert (
+        extract_gemini_usage_metadata(
+            {"usageMetadata": {"promptTokenCount": True, "totalTokenCount": -1}},
+            model_name="gemini-3.8-flash",
+        )
+        is None
+    )
+
+    # 2. GeminiReportClient captures usageMetadata on successful response
+    def handler_with_usage(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "modelVersion": "gemini-3.8-flash",
+                "usageMetadata": {
+                    "promptTokenCount": 1200,
+                    "candidatesTokenCount": 400,
+                    "totalTokenCount": 1600,
+                },
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"text": json.dumps(_sample_report_dict(scope="market", evidence_ids=["EV-001"]))}]
+                        }
+                    }
+                ],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_with_usage)) as http_client:
+        client = GeminiReportClient(settings, client=http_client)
+        await client.generate_report(_sample_package(scope="market"))
+        assert client.last_usage_metadata == GeminiUsageMetadata(
+            model_name="gemini-3.8-flash",
+            prompt_token_count=1200,
+            candidates_token_count=400,
+            total_token_count=1600,
+        )
+
+
+def test_phase_6_5_gemini_schema_and_pydantic_display_precision_bounds_aligned() -> None:
+    from backend.reporting.gemini_client import GEMINI_RESPONSE_SCHEMA, SYSTEM_INSTRUCTION
+
+    # 1. GEMINI_RESPONSE_SCHEMA explicitly constrains display_precision to 0..18
+    obs_props = GEMINI_RESPONSE_SCHEMA["properties"]["key_observations"]["items"]["properties"]
+    claim_props = obs_props["numeric_claims"]["items"]["properties"]
+    assert claim_props["display_precision"] == {"type": "INTEGER", "minimum": 0, "maximum": 18}
+    assert "0 to 18" in SYSTEM_INSTRUCTION
+    assert "NEVER set `display_precision` to the number of decimal places in the raw evidence" in SYSTEM_INSTRUCTION
+
+    # 2. Pydantic schema rejects display_precision < 0 or > 18 and accepts 0..18
+    exact_27dp = "56.083859280532928339518647667"
+    for invalid_dp in (-1, 19, 27):
+        with pytest.raises(ValidationError):
+            NumericClaim.model_validate(
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": exact_27dp,
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": invalid_dp,
+                }
+            )
+
+    for valid_dp in (0, 2, 4, 18):
+        claim = NumericClaim.model_validate(
+            {
+                "metric": "pool_base_price_usd",
+                "value": exact_27dp,
+                "unit": "usd",
+                "evidence_id": "EV-001",
+                "evidence_field": "pool_base_price_usd",
+                "display_precision": valid_dp,
+            }
+        )
+        assert claim.value == Decimal(exact_27dp)
+        assert claim.display_precision == valid_dp
+
+    # 3. Phase 6.4 27-decimal price with display_precision=4: rounded prose accepted, misrounded rejected
+    item = EvidenceItem(
+        evidence_id="EV-001",
+        evidence_type="pool_snapshot",
+        source="onchain",
+        record_id="233",
+        observed_at=T0,
+        ingested_at=T0,
+        ingestion_run_id=None,
+        raw_api_response_id=676,
+        source_url=None,
+        snapshot={"pool_base_price_usd": exact_27dp},
+    )
+    pkg = EvidencePackage(
+        scope="asset",
+        as_of=T0,
+        subject_label="SOL",
+        asset_id=None,
+        pool_id=None,
+        items=(item,),
+        data_gaps=("Limited history.",),
+        report_freshness="current",
+        latest_evidence_at=T0,
+        earliest_evidence_at=T0,
+    )
+
+    ok_report = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="Raydium SOL/USDC base price was $56.0839 in the latest pool snapshot.",
+            numeric_claims=[
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": exact_27dp,
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": 4,
+                }
+            ],
+        )
+    )
+    assert validate_report_against_evidence(ok_report, pkg) == ["EV-001"]
+
+    bad_prose_report = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            scope="asset",
+            statement="Raydium SOL/USDC base price was $56.0838 in the latest pool snapshot.",
+            numeric_claims=[
+                {
+                    "metric": "pool_base_price_usd",
+                    "value": exact_27dp,
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "pool_base_price_usd",
+                    "display_precision": 4,
+                }
+            ],
+        )
+    )
+    with pytest.raises(ReportValidationError, match="not matching any validated NumericClaim"):
+        validate_report_against_evidence(bad_prose_report, pkg)
+
+
+def test_phase_6_6_clock_timestamps_stripped_without_affecting_financial_numbers() -> None:
+    # 1. Exact failing statement from Phase 6.4 rerun: 16:04:53 UTC must not yield 16, 4, or 53
+    stmt = (
+        "Aggregated market capitalization was recorded at $33,791,769,730 with fully diluted "
+        "valuation at $36,344,881,432 as of 16:04:53 UTC."
+    )
+    assert extract_statement_numbers(stmt) == [Decimal("33791769730"), Decimal("36344881432")]
+
+    # 2. All supported standalone 24-hour clock formats are stripped
+    assert extract_statement_numbers("Observed at 16:04, 16:04:53, 16:04 UTC, 16:04:53 UTC, and 09:30Z.") == []
+
+    # 3. Financial figures adjacent to clock timestamps and ISO-8601 timestamps remain extracted
+    mixed = (
+        "At 09:30Z (2026-12-11T09:30:00Z), SOL traded at $57.2562 (+4.07%) with 17,711 buys; "
+        "by 16:04 UTC volume reached $2,066,632.05."
+    )
+    assert extract_statement_numbers(mixed) == [
+        Decimal("57.2562"),
+        Decimal("4.07"),
+        Decimal("17711"),
+        Decimal("2066632.05"),
+    ]
+
+    # 4. End-to-end statement alignment passes when prose includes standalone clock timestamp
+    pkg = _sample_package(report_freshness="current")
+    report_with_clock = GeneratedReportContent.model_validate(
+        _sample_report_dict(
+            evidence_ids=["EV-001"],
+            statement="Aggregated SOL market price was $62.42 (+4.07%) as of 16:04:53 UTC.",
+            numeric_claims=[
+                {
+                    "metric": "sol_price",
+                    "value": "62.42",
+                    "unit": "usd",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "aggregated_price_usd",
+                    "display_precision": 2,
+                },
+                {
+                    "metric": "sol_24h_pct",
+                    "value": "4.06576",
+                    "unit": "percent",
+                    "evidence_id": "EV-001",
+                    "evidence_field": "price_change_24h_pct",
+                    "display_precision": 2,
+                },
+            ],
+        )
+    )
+    assert validate_report_against_evidence(report_with_clock, pkg) == ["EV-001"]
 
 
 @pytest.mark.asyncio

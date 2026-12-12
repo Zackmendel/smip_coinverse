@@ -5,6 +5,7 @@ in query parameters), `responseMimeType: "application/json"`, and a strict JSON
 schema. Never logs API keys or raw credentials.
 """
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
 from typing import Any
@@ -15,6 +16,7 @@ from backend.config import DatabaseSettings
 from backend.providers.http import request_json
 from backend.reporting.schemas import (
     EvidencePackage,
+    GeminiUsageMetadata,
     GeneratedReportContent,
     ReportGenerationError,
 )
@@ -31,9 +33,14 @@ STRICT RULES:
    (e.g. "EV-001"). NEVER invent or modify an evidence_id.
 4. For EVERY factual observation (`classification: "fact"`) that states a financial or numeric
    figure (price, liquidity, volume, market cap, percentage, trade count), populate `numeric_claims`
-   with `{metric, value, unit, evidence_id, evidence_field}` matching the EXACT field name and
-   Decimal string value from that evidence item's `data` object. If a claim cannot be grounded in
-   an exact evidence field, mark it as `"interpretation"` or omit it.
+   with `{metric, value, unit, evidence_id, evidence_field, display_precision}`:
+   - `value` MUST retain the EXACT Decimal string from that evidence item's `data` object; do NOT
+     truncate or round `value`.
+   - `display_precision` is an integer from 0 to 18 describing ONLY the decimal places used in
+     human-readable prose (0 for counts/integers; typically 2-4 decimal places for USD prices
+     where appropriate).
+   - NEVER set `display_precision` to the number of decimal places in the raw evidence.
+   - If a claim cannot be grounded in an exact evidence field, mark it as `"interpretation"` or omit it.
 5. FRESHNESS RULES:
    - Copy `report_freshness` and `as_of` EXACTLY from the supplied evidence package.
    - When `report_freshness` is `"historical_stale"`, set `confidence` to `"low"`, frame all
@@ -57,7 +64,7 @@ _NUMERIC_CLAIM_SCHEMA: dict[str, Any] = {
         "unit": {"type": "STRING", "enum": ["usd", "percent", "count", "ratio", "tokens"]},
         "evidence_id": {"type": "STRING"},
         "evidence_field": {"type": "STRING"},
-        "display_precision": {"type": "INTEGER"},
+        "display_precision": {"type": "INTEGER", "minimum": 0, "maximum": 18},
     },
     "required": ["metric", "value", "unit", "evidence_id", "evidence_field", "display_precision"],
 }
@@ -110,6 +117,42 @@ GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
 }
 
 
+def _optional_non_negative_int(raw: Any) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    return raw if raw >= 0 else None
+
+
+def extract_gemini_usage_metadata(
+    response_data: Mapping[str, Any],
+    *,
+    model_name: str,
+) -> GeminiUsageMetadata | None:
+    """Safely extract provider-reported token usage metadata without estimating or failing."""
+    raw_usage = response_data.get("usageMetadata")
+    if not isinstance(raw_usage, Mapping):
+        return None
+
+    prompt_tokens = _optional_non_negative_int(raw_usage.get("promptTokenCount"))
+    candidate_tokens = _optional_non_negative_int(raw_usage.get("candidatesTokenCount"))
+    total_tokens = _optional_non_negative_int(raw_usage.get("totalTokenCount"))
+    if prompt_tokens is None and candidate_tokens is None and total_tokens is None:
+        return None
+
+    reported_model = response_data.get("modelVersion")
+    effective_model = (
+        reported_model.strip()
+        if isinstance(reported_model, str) and reported_model.strip()
+        else model_name
+    )
+    return GeminiUsageMetadata(
+        model_name=effective_model,
+        prompt_token_count=prompt_tokens,
+        candidates_token_count=candidate_tokens,
+        total_token_count=total_tokens,
+    )
+
+
 def parse_and_validate_report_json(raw_text: str) -> GeneratedReportContent:
     """Parse raw JSON text from Gemini and validate against GeneratedReportContent."""
     try:
@@ -144,6 +187,7 @@ class GeminiReportClient:
         }
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
+        self.last_usage_metadata: GeminiUsageMetadata | None = None
 
     async def aclose(self) -> None:
         if self._owns_client:
@@ -151,6 +195,7 @@ class GeminiReportClient:
 
     async def generate_report(self, package: EvidencePackage) -> GeneratedReportContent:
         """Send a bounded EvidencePackage to Gemini and return a validated report."""
+        self.last_usage_metadata = None
         url = f"{self._base_url}/models/{self.model_name}:generateContent"
         prompt_payload = package.to_prompt_payload()
         prompt_payload["requested_generated_at_utc"] = datetime.now(timezone.utc).isoformat()
@@ -190,6 +235,12 @@ class GeminiReportClient:
             )
         except Exception as exc:
             raise ReportGenerationError(f"Gemini API request failed: {type(exc).__name__}: {exc}") from exc
+
+        if isinstance(response_data, Mapping):
+            self.last_usage_metadata = extract_gemini_usage_metadata(
+                response_data,
+                model_name=self.model_name,
+            )
 
         try:
             candidates = response_data["candidates"]

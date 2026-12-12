@@ -75,6 +75,10 @@ EVIDENCE_FIELD_UNITS: dict[str, NumericUnit] = {
 _ISO_TIMESTAMP_RE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b"
 )
+_CLOCK_TIME_RE = re.compile(
+    r"\b(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:\s*UTC|Z)?\b",
+    re.IGNORECASE,
+)
 _MONTH_DATE_RE = re.compile(
     r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December|"
     r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+\d{1,2}(?:,\s*\d{4})?\b",
@@ -96,6 +100,24 @@ _LIVE_MARKET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bas\s+of\s+today\b", re.IGNORECASE),
     re.compile(r"\blive\s+market\s+(?:price|conditions|liquidity)\b", re.IGNORECASE),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class GeminiUsageMetadata:
+    """Provider-reported Gemini token usage metadata (never estimated or invented)."""
+
+    model_name: str
+    prompt_token_count: int | None = None
+    candidates_token_count: int | None = None
+    total_token_count: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "model_name": self.model_name,
+            "prompt_token_count": self.prompt_token_count,
+            "candidates_token_count": self.candidates_token_count,
+            "total_token_count": self.total_token_count,
+        }
 
 
 class ReportValidationError(ValueError):
@@ -264,6 +286,13 @@ def max_display_rounding_tolerance(unit: NumericUnit, display_precision: int) ->
     return Decimal("0.5") * (Decimal("10") ** (-display_precision))
 
 
+def _decimal_places(value: Decimal) -> int:
+    exp = value.as_tuple().exponent
+    if not isinstance(exp, int):
+        return 0
+    return max(0, -exp)
+
+
 def _validate_numeric_claim(claim: NumericClaim, items_by_id: dict[str, EvidenceItem]) -> None:
     if claim.evidence_field not in EVIDENCE_FIELD_UNITS:
         raise ReportValidationError(
@@ -283,14 +312,6 @@ def _validate_numeric_claim(claim: NumericClaim, items_by_id: dict[str, Evidence
             raise ReportValidationError(
                 f"Count claim for {claim.metric!r} must be an exact integer (display_precision=0), got {claim.value}."
             )
-    elif claim.display_precision is not None:
-        val_exp = claim.value.as_tuple().exponent
-        actual_dp = max(0, -val_exp) if isinstance(val_exp, int) else 0
-        if actual_dp > claim.display_precision:
-            raise ReportValidationError(
-                f"NumericClaim value {claim.value} has {actual_dp} decimal places, "
-                f"exceeding declared display_precision={claim.display_precision}."
-            )
 
     item = items_by_id.get(claim.evidence_id)
     if item is None:
@@ -308,6 +329,20 @@ def _validate_numeric_claim(claim: NumericClaim, items_by_id: dict[str, Evidence
         evidence_id=claim.evidence_id,
         field=claim.evidence_field,
     )
+
+    actual_dp = _decimal_places(claim.value)
+    if claim.unit != "count" and claim.display_precision is not None and actual_dp > claim.display_precision:
+        # When claim.value preserves higher precision than display_precision (e.g. an exact
+        # provider Decimal with 27 decimal places alongside display_precision=4), require an
+        # exact Decimal match against evidence with zero rounding tolerance.
+        if claim.value != expected:
+            raise ReportValidationError(
+                f"NumericClaim mismatch for {claim.metric!r} (exact match required when value "
+                f"precision {actual_dp} exceeds display_precision={claim.display_precision}) "
+                f"on {claim.evidence_id}.{claim.evidence_field}: claimed {claim.value} vs. evidence {expected}."
+            )
+        return
+
     tol = max_display_rounding_tolerance(claim.unit, dp)
     if abs(claim.value - expected) > tol:
         raise ReportValidationError(
@@ -317,8 +352,9 @@ def _validate_numeric_claim(claim: NumericClaim, items_by_id: dict[str, Evidence
 
 
 def extract_statement_numbers(statement: str) -> list[Decimal]:
-    """Extract numeric metric literals from factual prose after stripping dates, addresses, IDs, and time windows."""
+    """Extract numeric metric literals from factual prose after stripping dates, clock times, addresses, IDs, and time windows."""
     cleaned = _ISO_TIMESTAMP_RE.sub(" ", statement)
+    cleaned = _CLOCK_TIME_RE.sub(" ", cleaned)
     cleaned = _MONTH_DATE_RE.sub(" ", cleaned)
     cleaned = _BASE58_ADDR_RE.sub(" ", cleaned)
     cleaned = _EVIDENCE_ID_RE.sub(" ", cleaned)
@@ -337,6 +373,17 @@ def extract_statement_numbers(statement: str) -> list[Decimal]:
     return extracted
 
 
+def _statement_number_matches_claim(num: Decimal, claim: NumericClaim) -> bool:
+    if num == claim.value or abs(num) == abs(claim.value):
+        return True
+    if claim.unit == "count" or claim.display_precision is None:
+        return False
+    if _decimal_places(num) > claim.display_precision:
+        return False
+    tol = max_display_rounding_tolerance(claim.unit, claim.display_precision)
+    return abs(num - claim.value) <= tol or abs(abs(num) - abs(claim.value)) <= tol
+
+
 def _validate_statement_claim_alignment(obs: ReportObservation) -> None:
     """Ensure every metric number in a factual statement matches a validated NumericClaim (and vice versa)."""
     if obs.classification != "fact":
@@ -351,7 +398,7 @@ def _validate_statement_claim_alignment(obs: ReportObservation) -> None:
 
     claim_values = [c.value for c in obs.numeric_claims]
     for num in stmt_numbers:
-        if not any(num == cv or abs(num) == abs(cv) for cv in claim_values):
+        if not any(_statement_number_matches_claim(num, claim) for claim in obs.numeric_claims):
             raise ReportValidationError(
                 f"Factual statement contains numeric value {num} not matching any validated "
                 f"NumericClaim ({[str(cv) for cv in claim_values]}): {obs.statement!r}"

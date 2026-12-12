@@ -343,9 +343,20 @@ async def run_pipeline_once(
                 "skipped_jobs": [{"job": name, "reason": rsn} for name, rsn in skipped_jobs],
                 "job_statuses": {s.job_name: s.status for s in job_summaries},
                 "detection_skip_reason": detection_skip_reason,
+                "observations_analyzed": (
+                    detection_summary.observations_analyzed if detection_summary else 0
+                ),
                 "events_created": detection_summary.events_created if detection_summary else 0,
                 "events_deduplicated": (
                     detection_summary.events_deduplicated if detection_summary else 0
+                ),
+                "skipped_detectors": (
+                    [
+                        {"detector": name, "reason": rsn}
+                        for name, rsn in detection_summary.skipped_detectors
+                    ]
+                    if detection_summary
+                    else []
                 ),
                 "recovered_pipeline_runs": recovered_pipelines,
                 "recovered_ingestion_runs": recovered_ingestions,
@@ -358,6 +369,7 @@ async def run_pipeline_once(
                         "skipped_by_reason": dict(reporting_summary.skipped_by_reason),
                         "deferred_by_reason": dict(reporting_summary.deferred_by_reason),
                         "failures_count": len(reporting_summary.failures),
+                        "llm_usage": list(reporting_summary.llm_usage),
                     }
                     if reporting_summary is not None
                     else None

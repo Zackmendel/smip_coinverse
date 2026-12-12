@@ -28,7 +28,7 @@ from backend.models.intelligence import AiReport, IntelligenceEvent
 from backend.models.provenance import ReportTriggerClaim
 from backend.models.registry import Asset, Pool
 from backend.reporting.evidence_selector import select_evidence_package
-from backend.reporting.schemas import EvidencePackage, ReportScope
+from backend.reporting.schemas import EvidencePackage, GeminiUsageMetadata, ReportScope
 from backend.reporting.service import generate_and_persist_report
 
 # Stable 64-bit PostgreSQL transaction advisory lock key for atomic report-claim checks.
@@ -89,6 +89,7 @@ class AutomatedReportingSummary:
     skipped_by_reason: tuple[tuple[str, int], ...] = ()
     deferred_by_reason: tuple[tuple[str, int], ...] = ()
     failures: tuple[str, ...] = ()
+    llm_usage: tuple[dict[str, Any], ...] = ()
 
 
 def build_scheduled_triggers(
@@ -408,6 +409,7 @@ async def run_automated_report_stage(
     deferred_counts: Counter[str] = Counter()
     generated_ids: list[uuid.UUID] = []
     failures: list[str] = []
+    llm_usage_records: list[dict[str, Any]] = []
     attempts_made = 0
 
     for candidate in candidates:
@@ -493,6 +495,16 @@ async def run_automated_report_stage(
             )
             raise
         except Exception as exc:
+            failed_usage = getattr(gemini_client, "last_usage_metadata", None)
+            if isinstance(failed_usage, GeminiUsageMetadata):
+                llm_usage_records.append(
+                    {
+                        "trigger_key": candidate.trigger_key,
+                        "report_id": None,
+                        "outcome": "failed",
+                        **failed_usage.to_dict(),
+                    }
+                )
             err_msg = sanitize_text(f"{candidate.trigger_key}: {type(exc).__name__}: {exc}")
             failures.append(err_msg)
             finish_now = clock()
@@ -506,6 +518,15 @@ async def run_automated_report_stage(
             )
             continue
 
+        if result.usage_metadata is not None:
+            llm_usage_records.append(
+                {
+                    "trigger_key": candidate.trigger_key,
+                    "report_id": str(result.report_id),
+                    "outcome": "completed",
+                    **result.usage_metadata.to_dict(),
+                }
+            )
         await finalize_report_claim(
             session_factory,
             claim_id=decision.claim_id,
@@ -523,4 +544,5 @@ async def run_automated_report_stage(
         skipped_by_reason=tuple(sorted(skipped_counts.items())),
         deferred_by_reason=tuple(sorted(deferred_counts.items())),
         failures=tuple(failures),
+        llm_usage=tuple(llm_usage_records),
     )

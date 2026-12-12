@@ -308,6 +308,123 @@ async def test_sigterm_and_sigint_return_deterministic_posix_exit_codes(
 
 
 @pytest.mark.asyncio
+async def test_phase_6_3_pipeline_persists_detection_and_llm_usage_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify pipeline_runs.metadata_json persists observations_analyzed, skipped_detectors, and llm_usage."""
+    from contextlib import asynccontextmanager
+    from backend.pipeline import orchestrator as orch
+    from backend.pipeline.reporting import AutomatedReportingSummary
+
+    captured_metadata: dict[str, object] = {}
+    run_uuid = uuid.uuid4()
+    report_uuid = uuid.uuid4()
+
+    @asynccontextmanager
+    async def fake_lock(_engine: object, *, lock_key: int):
+        yield True
+
+    class _DummySession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def commit(self):
+            return None
+
+    async def fake_recover(*_args, **_kwargs):
+        return (0, 0)
+
+    async def fake_start(*_args, **_kwargs):
+        return run_uuid
+
+    async def fake_last_success(*_args, **_kwargs):
+        return {}
+
+    async def fake_status(_sf):
+        return _status_report(market_stale=False, pools_stale=False)
+
+    async def fake_detect(_sf):
+        return IntelligenceRunSummary(
+            observations_analyzed=907,
+            events_created=0,
+            events_deduplicated=0,
+            skipped_detectors=(
+                ("pool_concentration", "deferred: requires multi-pool coverage"),
+                ("holder_concentration[SOL]", "provider_unclassified_only"),
+            ),
+            errors=(),
+            created_event_ids=(),
+        )
+
+    async def fake_reporting(*_args, **_kwargs):
+        return AutomatedReportingSummary(
+            triggers_discovered=2,
+            reports_generated=1,
+            attempts_made=2,
+            generated_report_ids=(report_uuid,),
+            skipped_by_reason=(),
+            deferred_by_reason=(),
+            failures=(),
+            llm_usage=(
+                {
+                    "trigger_key": "scheduled:market:2026-12-11",
+                    "report_id": str(report_uuid),
+                    "outcome": "completed",
+                    "model_name": "gemini-3.8-flash",
+                    "prompt_token_count": 1500,
+                    "candidates_token_count": 420,
+                    "total_token_count": 1920,
+                },
+            ),
+        )
+
+    async def fake_finalize(_sf, **kwargs):
+        captured_metadata.update(kwargs["metadata"])
+
+    monkeypatch.setattr(orch, "acquire_pipeline_lock", fake_lock)
+    monkeypatch.setattr(orch, "recover_stale_running_runs", fake_recover)
+    monkeypatch.setattr(orch, "_start_pipeline_run", fake_start)
+    monkeypatch.setattr(orch, "get_last_successful_ingestion_times", fake_last_success)
+    monkeypatch.setattr(orch, "run_automated_report_stage", fake_reporting)
+    monkeypatch.setattr(orch, "_finalize_pipeline_run", fake_finalize)
+
+    result = await run_pipeline_once(
+        object(),  # type: ignore[arg-type]
+        lambda: _DummySession(),  # type: ignore[arg-type]
+        SimpleNamespace(watchlist=SimpleNamespace(assets=(), pools=())),  # type: ignore[arg-type]
+        schedule=(),
+        detect_fn=fake_detect,
+        status_fn=fake_status,
+        gemini_client=object(),
+        now_fn=lambda: T0,
+    )
+
+    assert result.status == "success"
+    assert captured_metadata["observations_analyzed"] == 907
+    assert captured_metadata["events_created"] == 0
+    assert captured_metadata["events_deduplicated"] == 0
+    assert captured_metadata["detection_skip_reason"] is None
+    assert captured_metadata["skipped_detectors"] == [
+        {"detector": "pool_concentration", "reason": "deferred: requires multi-pool coverage"},
+        {"detector": "holder_concentration[SOL]", "reason": "provider_unclassified_only"},
+    ]
+    assert captured_metadata["reporting"]["llm_usage"] == [  # type: ignore[index]
+        {
+            "trigger_key": "scheduled:market:2026-12-11",
+            "report_id": str(report_uuid),
+            "outcome": "completed",
+            "model_name": "gemini-3.8-flash",
+            "prompt_token_count": 1500,
+            "candidates_token_count": 420,
+            "total_token_count": 1920,
+        }
+    ]
+
+
+@pytest.mark.asyncio
 async def test_gemini_unconfigured_visibility_in_preflight_and_monitoring(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,

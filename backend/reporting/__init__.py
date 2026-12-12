@@ -2,12 +2,14 @@ from backend.reporting.evidence_selector import select_evidence_package
 from backend.reporting.gemini_client import (
     PROMPT_VERSION,
     GeminiReportClient,
+    extract_gemini_usage_metadata,
     parse_and_validate_report_json,
 )
 from backend.reporting.schemas import (
     EVIDENCE_FIELD_UNITS,
     EvidenceItem,
     EvidencePackage,
+    GeminiUsageMetadata,
     GeneratedReportContent,
     NumericClaim,
     ReportFreshness,
@@ -24,6 +26,8 @@ from backend.reporting.service import PersistedReportResult, generate_and_persis
 __all__ = [
     "PROMPT_VERSION",
     "GeminiReportClient",
+    "GeminiUsageMetadata",
+    "extract_gemini_usage_metadata",
     "parse_and_validate_report_json",
     "EvidenceItem",
     "EvidencePackage",
