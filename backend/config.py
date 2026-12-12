@@ -71,6 +71,21 @@ class DatabaseSettings(BaseSettings):
     pool_retry_max_backoff_minutes: int = Field(default=360, ge=1, le=10080)
     pool_excluded_dex_slugs: list[str] = Field(default_factory=list)
 
+    # --- V2.1 Monitoring Tiers, Request Budgets & Freshness SLA ---
+    pool_monitor_tier1_cadence_minutes: int = Field(default=15, ge=5, le=120)
+    pool_monitor_tier2_cadence_minutes: int = Field(default=30, ge=15, le=120)
+    pool_monitor_tier3_cadence_minutes: int = Field(default=60, ge=15, le=240)
+    pool_monitor_tier1_min_liquidity_usd: Decimal = Field(default=Decimal("250000"), ge=Decimal("0"))
+    pool_monitor_tier1_min_volume_24h_usd: Decimal = Field(default=Decimal("100000"), ge=Decimal("0"))
+    pool_monitor_max_multi_pool_requests_per_cycle: int = Field(default=6, ge=1, le=50)
+    pool_monitor_tier1_reserved_slots: int = Field(default=60, ge=1, le=1000)
+    pool_monitor_tier2_reserved_slots: int = Field(default=90, ge=1, le=1000)
+    pool_monitor_tier3_reserved_slots: int = Field(default=30, ge=1, le=1000)
+    pool_monitor_max_deep_details_per_cycle: int = Field(default=3, ge=0, le=20)
+    pool_monitor_tier1_deep_detail_reserved: int = Field(default=2, ge=0, le=20)
+    pool_monitor_tier2_deep_detail_reserved: int = Field(default=1, ge=0, le=20)
+    pool_monitor_freshness_sla_minutes: int = Field(default=60, ge=5, le=1440)
+
     @property
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key and self.gemini_api_key.get_secret_value().strip())

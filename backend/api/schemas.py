@@ -368,3 +368,67 @@ class ReportReviewActionResponse(BaseModel):
     report: AiReportDetailOut
     approval: ReportApprovalOut | None = None
 
+
+class PoolLifecycleCountsOut(BaseModel):
+    total_pools: int
+    discovered: int
+    probation: int
+    eligible: int
+    monitored: int
+    inactive: int
+    excluded: int
+
+
+class PoolTierCountsOut(BaseModel):
+    tier_1: int
+    tier_2: int
+    tier_3: int
+    unassigned: int
+
+
+class PoolDiscoveryCoverageOut(BaseModel):
+    by_source: dict[str, int]
+    associated_assets_count: int
+    watchlist_assets_count: int
+    watchlist_pools_count: int
+    non_watchlist_discovered_pools_count: int
+
+
+class PoolFreshnessAndHealthOut(BaseModel):
+    freshness_sla_minutes: int
+    observed_within_sla: int
+    stale_pools: int
+    never_observed_pools: int
+    under_retry_backoff: int
+    with_consecutive_failures: int
+    latest_observation_at: datetime | None = None
+    latest_discovery_at: datetime | None = None
+    multi_pool_requests_last_1h: int
+    pool_details_bundles_last_1h: int
+
+
+class PoolConfiguredLimitsOut(BaseModel):
+    discovery_sources: list[str]
+    discovery_max_pages: int
+    discovery_max_results: int
+    probation_max_pools: int
+    max_multi_pool_requests_per_cycle: int
+    max_deep_details_per_cycle: int
+    tier1_reserved_slots: int
+    tier2_reserved_slots: int
+    tier3_reserved_slots: int
+    tier1_cadence_minutes: int
+    tier2_cadence_minutes: int
+    tier3_cadence_minutes: int
+
+
+class PoolCoverageResponse(BaseModel):
+    as_of: datetime
+    lifecycle: PoolLifecycleCountsOut
+    tiers: PoolTierCountsOut
+    discovery: PoolDiscoveryCoverageOut
+    freshness_and_health: PoolFreshnessAndHealthOut
+    configured_limits: PoolConfiguredLimitsOut
+    is_exhaustive: bool
+    coverage_note: str
+

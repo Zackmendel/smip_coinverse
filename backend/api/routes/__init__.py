@@ -1,4 +1,5 @@
 from backend.api.routes.assets import router as assets_router
+from backend.api.routes.coverage import router as coverage_router
 from backend.api.routes.health import router as health_router
 from backend.api.routes.intelligence import router as intelligence_router
 from backend.api.routes.market import router as market_router
@@ -10,6 +11,7 @@ __all__ = [
     "health_router",
     "market_router",
     "assets_router",
+    "coverage_router",
     "pools_router",
     "intelligence_router",
     "news_router",

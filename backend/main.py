@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from backend.api.routes import (
     assets_router,
+    coverage_router,
     health_router,
     intelligence_router,
     market_router,
@@ -94,6 +95,7 @@ def create_app(
     app.include_router(health_router)
     app.include_router(market_router)
     app.include_router(assets_router)
+    app.include_router(coverage_router)
     app.include_router(pools_router)
     app.include_router(intelligence_router)
     app.include_router(news_router)
