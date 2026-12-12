@@ -18,8 +18,15 @@ async def upsert_asset(
     decimals: int | None = None,
     total_supply: Decimal | None = None,
     is_active: bool = True,
+    discovery_source: str | None = None,
+    discovered_at: datetime | None = None,
+    is_watchlist: bool = False,
 ) -> Asset:
-    """Idempotently insert or update a Solana asset keyed by mint_address."""
+    """Idempotently insert or update a Solana asset keyed by mint_address.
+
+    Preserves existing non-null authoritative fields and original discovery
+    provenance; never clears `is_watchlist=True` when touched by discovery.
+    """
     stmt = pg_insert(Asset).values(
         mint_address=mint_address,
         coingecko_id=coingecko_id,
@@ -28,6 +35,9 @@ async def upsert_asset(
         decimals=decimals,
         total_supply=total_supply,
         is_active=is_active,
+        discovery_source=discovery_source,
+        discovered_at=discovered_at,
+        is_watchlist=is_watchlist,
     )
     stmt = stmt.on_conflict_do_update(
         index_elements=[Asset.mint_address],
@@ -38,6 +48,9 @@ async def upsert_asset(
             "decimals": func.coalesce(stmt.excluded.decimals, Asset.decimals),
             "total_supply": func.coalesce(stmt.excluded.total_supply, Asset.total_supply),
             "is_active": stmt.excluded.is_active,
+            "discovery_source": func.coalesce(Asset.discovery_source, stmt.excluded.discovery_source),
+            "discovered_at": func.coalesce(Asset.discovered_at, stmt.excluded.discovered_at),
+            "is_watchlist": Asset.is_watchlist | stmt.excluded.is_watchlist,
             "updated_at": func.now(),
         },
     ).returning(Asset)
@@ -65,8 +78,16 @@ async def upsert_pool(
     name: str | None = None,
     pool_fee_pct: Decimal | None = None,
     pool_created_at: datetime | None = None,
+    discovery_source: str | None = None,
+    discovered_at: datetime | None = None,
+    monitoring_status: str = "discovered",
+    monitoring_tier: int | None = None,
 ) -> Pool:
-    """Idempotently insert or update a liquidity pool keyed by pool_address."""
+    """Idempotently insert or update a liquidity pool keyed by pool_address.
+
+    Preserves original discovery provenance and existing lifecycle state on conflict
+    so repeated metadata upserts never overwrite authoritative monitoring state.
+    """
     stmt = pg_insert(Pool).values(
         pool_address=pool_address,
         dex_id=dex_id,
@@ -74,6 +95,10 @@ async def upsert_pool(
         name=name,
         pool_fee_pct=pool_fee_pct,
         pool_created_at=pool_created_at,
+        discovery_source=discovery_source,
+        discovered_at=discovered_at,
+        monitoring_status=monitoring_status,
+        monitoring_tier=monitoring_tier,
     )
     stmt = stmt.on_conflict_do_update(
         index_elements=[Pool.pool_address],
@@ -83,6 +108,8 @@ async def upsert_pool(
             "name": func.coalesce(stmt.excluded.name, Pool.name),
             "pool_fee_pct": func.coalesce(stmt.excluded.pool_fee_pct, Pool.pool_fee_pct),
             "pool_created_at": func.coalesce(stmt.excluded.pool_created_at, Pool.pool_created_at),
+            "discovery_source": func.coalesce(Pool.discovery_source, stmt.excluded.discovery_source),
+            "discovered_at": func.coalesce(Pool.discovered_at, stmt.excluded.discovered_at),
             "updated_at": func.now(),
         },
     ).returning(Pool)

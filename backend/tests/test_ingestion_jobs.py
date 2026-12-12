@@ -124,6 +124,51 @@ class _MockOnchainProvider:
         fixture = parse_json_decimal((FIXTURES_DIR / "onchain_multi_pools.json").read_text())
         return OnchainResponse(data=fixture["data"])
 
+    async def gt_discover_pools_paginated(
+        self,
+        *,
+        network: str = "solana",
+        endpoint_type: str = "trending_pools",
+        query: str | None = None,
+        max_pages: int = 2,
+        max_results: int = 100,
+        pacer=None,
+    ):
+        from backend.providers.onchain import (
+            DiscoveryPageResult,
+            DiscoveryResourceEntry,
+            PaginatedPoolDiscoveryResult,
+        )
+
+        fixture = parse_json_decimal((FIXTURES_DIR / "onchain_multi_pools.json").read_text())
+        raw_items = fixture["data"]["data"]
+        resp = OnchainResponse(data=fixture["data"])
+        entries = tuple(
+            DiscoveryResourceEntry(
+                pool_address=item["attributes"]["address"],
+                page=1,
+                resource=item,
+            )
+            for item in raw_items
+        )
+        return PaginatedPoolDiscoveryResult(
+            network=network,
+            endpoint_type=endpoint_type,
+            pages=(
+                DiscoveryPageResult(
+                    page=1,
+                    endpoint=f"GET /onchain/networks/{network}/{endpoint_type}",
+                    request_params={"page": 1},
+                    response=resp,
+                    items_returned=len(raw_items),
+                ),
+            ),
+            entries=entries,
+            duplicates_skipped=0,
+            truncated_by_max_results=False,
+            truncated_by_max_pages=False,
+        )
+
     async def gt_get_pool_details(
         self,
         network: str = "solana",

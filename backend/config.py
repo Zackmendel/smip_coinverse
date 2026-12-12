@@ -1,3 +1,4 @@
+from decimal import Decimal
 from urllib.parse import urlsplit, urlunsplit
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -53,6 +54,22 @@ class DatabaseSettings(BaseSettings):
     auto_reports_max_attempts: int = 2
     auto_reports_retry_backoff_minutes: int = 60
     auto_reports_min_evidence_items: int = 2
+
+    # --- V2.1 Pool Discovery, Probation, Eligibility & Retry/Backoff ---
+    pool_discovery_sources: list[str] = ["trending_pools", "new_pools"]
+    pool_discovery_max_pages: int = Field(default=2, ge=1, le=10)
+    pool_discovery_max_results: int = Field(default=100, ge=1, le=500)
+    pool_probation_max_pools: int = Field(default=100, ge=1, le=5000)
+    pool_probation_min_observations: int = Field(default=4, ge=1, le=100)
+    pool_probation_min_span_minutes: int = Field(default=120, ge=0, le=10080)
+    pool_probation_max_hours: int = Field(default=48, ge=1, le=720)
+    pool_eligibility_min_liquidity_usd: Decimal = Field(default=Decimal("10000"), ge=Decimal("0"))
+    pool_eligibility_min_volume_24h_usd: Decimal = Field(default=Decimal("5000"), ge=Decimal("0"))
+    pool_eligibility_min_txns_24h: int = Field(default=10, ge=0)
+    pool_inactivity_grace_hours: int = Field(default=72, ge=1, le=720)
+    pool_retry_base_backoff_minutes: int = Field(default=15, ge=1, le=1440)
+    pool_retry_max_backoff_minutes: int = Field(default=360, ge=1, le=10080)
+    pool_excluded_dex_slugs: list[str] = Field(default_factory=list)
 
     @property
     def gemini_configured(self) -> bool:

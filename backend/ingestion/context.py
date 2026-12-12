@@ -23,6 +23,8 @@ class IngestionContext:
     onchain: Any = None
     solana: Any = None
     pacers: dict[str, ProviderPacer] = field(default_factory=default_provider_pacers)
+    pool_discovery_config: Any = None
+    pool_lifecycle_policy: Any = None
 
     def get_pacer(self, key: str) -> ProviderPacer:
         if key not in self.pacers:

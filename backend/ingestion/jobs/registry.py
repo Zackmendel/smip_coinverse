@@ -1,5 +1,6 @@
 """Watchlist registry seeding job (assets, dexes, pools, token_pools)."""
 
+from datetime import datetime, timezone
 import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +26,8 @@ async def ensure_watchlist_registry(
     cg_to_asset_id: dict[str, uuid.UUID] = {}
     pool_to_id: dict[str, uuid.UUID] = {}
 
+    now_utc = datetime.now(timezone.utc)
+
     for asset_cfg in ctx.watchlist.assets:
         asset = await upsert_asset(
             session,
@@ -34,6 +37,9 @@ async def ensure_watchlist_registry(
             name=asset_cfg.name,
             decimals=asset_cfg.decimals,
             is_active=asset_cfg.is_active,
+            discovery_source="watchlist_seed",
+            discovered_at=now_utc,
+            is_watchlist=True,
         )
         mint_to_asset_id[asset_cfg.mint_address] = asset.id
         if asset_cfg.coingecko_id:
@@ -47,6 +53,10 @@ async def ensure_watchlist_registry(
             dex_id=dex.id,
             network=pool_cfg.network,
             name=pool_cfg.name,
+            discovery_source="watchlist_seed",
+            discovered_at=now_utc,
+            monitoring_status="monitored",
+            monitoring_tier=1,
         )
         pool_to_id[pool_cfg.pool_address] = pool.id
         await link_token_pool(

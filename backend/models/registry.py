@@ -7,11 +7,13 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     SmallInteger,
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -36,6 +38,9 @@ class Asset(Base):
     decimals: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     total_supply: Mapped[Decimal | None] = mapped_column(Numeric(), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    discovery_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    discovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_watchlist: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -71,6 +76,45 @@ class Pool(Base):
     """Registry of on-chain DEX liquidity pools."""
 
     __tablename__ = "pools"
+    __table_args__ = (
+        CheckConstraint(
+            "monitoring_status IN ('discovered', 'probation', 'eligible', 'monitored', 'inactive', 'excluded')",
+            name="monitoring_status_valid",
+        ),
+        CheckConstraint(
+            "monitoring_tier IS NULL OR monitoring_tier IN (1, 2, 3)",
+            name="monitoring_tier_valid",
+        ),
+        CheckConstraint(
+            "probation_observation_count >= 0",
+            name="probation_obs_non_negative",
+        ),
+        CheckConstraint(
+            "consecutive_failures >= 0",
+            name="consecutive_failures_non_negative",
+        ),
+        CheckConstraint(
+            "probation_expires_at IS NULL OR probation_started_at IS NULL OR probation_expires_at >= probation_started_at",
+            name="probation_window_valid",
+        ),
+        Index(
+            "ix_pools_monitoring_status_tier_observed",
+            "monitoring_status",
+            "monitoring_tier",
+            "last_observed_at",
+        ),
+        Index(
+            "ix_pools_monitoring_retry_cursor",
+            "monitoring_status",
+            "next_retry_after",
+            "last_attempted_at",
+        ),
+        Index(
+            "ix_pools_probation_expires_at",
+            "probation_expires_at",
+            postgresql_where=text("monitoring_status = 'probation'"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -85,6 +129,41 @@ class Pool(Base):
     name: Mapped[str | None] = mapped_column(Text, nullable=True)
     pool_fee_pct: Mapped[Decimal | None] = mapped_column(Numeric(), nullable=True)
     pool_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    discovery_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    discovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    monitoring_status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="discovered"
+    )
+    monitoring_tier: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    exclusion_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    probation_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    probation_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    probation_observation_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0"
+    )
+    low_activity_since: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_observed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    next_retry_after: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    consecutive_failures: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0"
+    )
+    last_failure_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
