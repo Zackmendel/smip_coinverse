@@ -60,3 +60,37 @@ class IntelligenceThresholds:
     holder_top_n: int = 5
     holder_unclassified_warning_pct: Decimal = Decimal("50.0")
     holder_unclassified_critical_pct: Decimal = Decimal("75.0")
+
+    # I. V2.2 Snapshot-based pool volume fallback (used only when OHLCV history < 24 candles)
+    snapshot_volume_min_baseline_obs: int = 6
+    snapshot_volume_lookback_obs: int = 24
+    snapshot_volume_max_age_seconds: int = 7200
+    snapshot_volume_min_liquidity_usd: Decimal = Decimal("10000")
+    snapshot_volume_min_current_usd: Decimal = Decimal("10000")
+    snapshot_volume_warning_ratio: Decimal = Decimal("3.0")
+    snapshot_volume_critical_ratio: Decimal = Decimal("6.0")
+
+    # J. V2.2 Emerging / Probation pool lightweight activity
+    emerging_pool_min_observations: int = 2
+    emerging_pool_min_liquidity_usd: Decimal = Decimal("25000")
+    emerging_pool_min_volume_24h_usd: Decimal = Decimal("25000")
+    emerging_pool_critical_liquidity_usd: Decimal = Decimal("100000")
+    emerging_pool_critical_volume_24h_usd: Decimal = Decimal("100000")
+    emerging_pool_max_age_hours: int = 72
+
+    # K. V2.2 Cross-pool price divergence & tracked-pool liquidity comparison
+    cross_pool_min_liquidity_usd: Decimal = Decimal("25000")
+    cross_pool_max_skew_seconds: int = 600
+    cross_pool_price_warning_pct: Decimal = Decimal("2.0")
+    cross_pool_price_critical_pct: Decimal = Decimal("5.0")
+    cross_pool_liquidity_dominance_warning_ratio: Decimal = Decimal("3.0")
+    cross_pool_liquidity_dominance_critical_ratio: Decimal = Decimal("10.0")
+    cross_pool_liquidity_min_total_usd: Decimal = Decimal("100000")
+
+    # L. V2.2 Token-level multi-pool aggregation
+    token_aggregate_min_pools: int = 2
+    token_aggregate_max_skew_seconds: int = 1800
+    token_aggregate_min_combined_liquidity_usd: Decimal = Decimal("100000")
+    token_aggregate_min_combined_volume_24h_usd: Decimal = Decimal("100000")
+    token_aggregate_warning_dispersion_pct: Decimal = Decimal("2.5")
+    token_aggregate_critical_dispersion_pct: Decimal = Decimal("6.0")

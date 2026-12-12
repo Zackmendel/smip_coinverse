@@ -187,6 +187,13 @@ class IntelligenceEventOut(BaseModel):
     source: str
     dedupe_key: str
     detected_at: datetime
+    significance_score: Decimal | None = None
+    significance_tier: str | None = None
+    rule_version: str = "v1"
+    observation_window_start: datetime | None = None
+    observation_window_end: datetime | None = None
+    event_group_key: str | None = None
+    confidence_meta: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 

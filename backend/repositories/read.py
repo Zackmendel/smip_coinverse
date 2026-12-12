@@ -259,6 +259,8 @@ async def list_intelligence_events(
     *,
     event_type: str | None = None,
     severity: str | None = None,
+    significance_tier: str | None = None,
+    event_group_key: str | None = None,
     asset_id: uuid.UUID | None = None,
     pool_id: uuid.UUID | None = None,
     start: datetime | None = None,
@@ -272,6 +274,10 @@ async def list_intelligence_events(
         base = base.where(IntelligenceEvent.event_type == event_type)
     if severity:
         base = base.where(IntelligenceEvent.severity == severity)
+    if significance_tier:
+        base = base.where(IntelligenceEvent.significance_tier == significance_tier)
+    if event_group_key:
+        base = base.where(IntelligenceEvent.event_group_key == event_group_key)
     if asset_id is not None:
         base = base.where(IntelligenceEvent.asset_id == asset_id)
     if pool_id is not None:

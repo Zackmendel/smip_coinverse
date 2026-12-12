@@ -201,7 +201,9 @@ _EVENT_CATEGORY_PREFIXES: tuple[tuple[str, str], ...] = (
     ("unclassified_holder", "holder_activity"),
     ("holder_", "holder_activity"),
     ("emerging_pool", "discovery"),
+    ("tracked_pool_", "cross_pool"),
     ("cross_pool_", "cross_pool"),
+    ("token_multi_pool_", "token_aggregate"),
 )
 
 

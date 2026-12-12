@@ -21,6 +21,10 @@ router = APIRouter(prefix="/api/v1/intelligence", tags=["intelligence"])
 async def list_intelligence_events_endpoint(
     event_type: str | None = Query(default=None, min_length=1, max_length=64),
     severity: Literal["info", "warning", "critical"] | None = Query(default=None),
+    significance_tier: Literal["detected_condition", "meaningful_event", "report_worthy"] | None = Query(
+        default=None
+    ),
+    event_group_key: str | None = Query(default=None, min_length=1, max_length=160),
     mint: str | None = Query(default=None, min_length=32, max_length=64),
     pool_address: str | None = Query(default=None, min_length=32, max_length=64),
     start: datetime | None = Query(default=None),
@@ -50,6 +54,8 @@ async def list_intelligence_events_endpoint(
         session,
         event_type=event_type,
         severity=severity,
+        significance_tier=significance_tier,
+        event_group_key=event_group_key,
         asset_id=asset_id,
         pool_id=pool_id,
         start=start_utc,

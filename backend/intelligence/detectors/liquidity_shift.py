@@ -78,6 +78,8 @@ def detect_liquidity_shift(
                     f"over {int(gap_seconds)}s."
                 ),
                 metrics={
+                    "metric_scope": "total_two_sided_pool_reserve_usd",
+                    "direction": "increase" if abs_change > 0 else "withdrawal",
                     "source": current.source,
                     "prior_liquidity_usd": prior.liquidity_usd,
                     "current_liquidity_usd": current.liquidity_usd,

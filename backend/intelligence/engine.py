@@ -1,7 +1,8 @@
 """Deterministic intelligence engine orchestrating PostgreSQL queries, pure detectors, and idempotent event persistence."""
 
+from collections import defaultdict
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from typing import Any
 from sqlalchemy import desc, select
@@ -14,14 +15,22 @@ from backend.intelligence.detectors import (
     HolderPoint,
     MarketSnapshotPoint,
     PoolLiquidityPoint,
+    PoolVolumeSnapshotPoint,
+    ProbationPoolObservation,
+    TrackedPoolObservation,
     TradePoint,
     detect_aggregated_price_movement,
     detect_anomalous_trades,
+    detect_emerging_pool_activity,
     detect_holder_concentration,
     detect_liquidity_shift,
     detect_orderflow_imbalance,
+    detect_pool_snapshot_volume_anomaly,
     detect_pool_volume_spike,
     detect_price_dislocation,
+    detect_token_multi_pool_activity,
+    detect_tracked_pool_liquidity_comparison,
+    detect_tracked_pool_price_divergence,
 )
 from backend.intelligence.scoring import (
     ScoringInputs,
@@ -95,6 +104,35 @@ def _extract_threshold_ratio(ev: DetectedEvent, cfg: IntelligenceThresholds) -> 
         pct = _as_decimal(m.get("top_n_pct_supply"))
         if pct is not None and cfg.holder_unclassified_warning_pct > 0:
             return abs(pct) / cfg.holder_unclassified_warning_pct
+    elif et == "pool_snapshot_volume_spike":
+        ratio = _as_decimal(m.get("spike_ratio"))
+        if ratio is not None and cfg.snapshot_volume_warning_ratio > 0:
+            return abs(ratio) / cfg.snapshot_volume_warning_ratio
+    elif et == "emerging_pool_activity":
+        liq = _as_decimal(m.get("pool_liquidity_usd"))
+        vol = _as_decimal(m.get("pool_volume_24h_usd"))
+        if (
+            liq is not None
+            and vol is not None
+            and cfg.emerging_pool_min_liquidity_usd > 0
+            and cfg.emerging_pool_min_volume_24h_usd > 0
+        ):
+            return min(
+                liq / cfg.emerging_pool_min_liquidity_usd,
+                vol / cfg.emerging_pool_min_volume_24h_usd,
+            )
+    elif et == "tracked_pool_price_divergence":
+        spread = _as_decimal(m.get("spread_pct"))
+        if spread is not None and cfg.cross_pool_price_warning_pct > 0:
+            return abs(spread) / cfg.cross_pool_price_warning_pct
+    elif et == "tracked_pool_liquidity_comparison":
+        ratio = _as_decimal(m.get("largest_to_smallest_ratio"))
+        if ratio is not None and cfg.cross_pool_liquidity_dominance_warning_ratio > 0:
+            return abs(ratio) / cfg.cross_pool_liquidity_dominance_warning_ratio
+    elif et == "token_multi_pool_activity":
+        disp = _as_decimal(m.get("price_dispersion_pct"))
+        if disp is not None and cfg.token_aggregate_warning_dispersion_pct > 0:
+            return abs(disp) / cfg.token_aggregate_warning_dispersion_pct
     return None
 
 
@@ -131,7 +169,11 @@ def _enrich_detected_event(
     liquidity_usd = (
         pool_snap.pool_liquidity_usd
         if pool_snap is not None
-        else _as_decimal(ev.metrics.get("current_liquidity_usd") or ev.metrics.get("pool_liquidity_usd"))
+        else _as_decimal(
+            ev.metrics.get("current_liquidity_usd")
+            or ev.metrics.get("pool_liquidity_usd")
+            or ev.metrics.get("combined_liquidity_usd")
+        )
     )
     volume_usd = (
         pool_snap.pool_volume_24h_usd
@@ -140,7 +182,9 @@ def _enrich_detected_event(
             mkt_snap.aggregated_volume_24h_usd
             if mkt_snap is not None
             else _as_decimal(
-                ev.metrics.get("total_volume_usd")
+                ev.metrics.get("combined_volume_24h_usd")
+                or ev.metrics.get("pool_volume_24h_usd")
+                or ev.metrics.get("total_volume_usd")
                 or ev.metrics.get("current_volume_usd")
                 or ev.metrics.get("pool_volume_usd")
             )
@@ -405,14 +449,37 @@ async def run_intelligence_detection(
                     )
                     for c in candle_rows
                 ]
-                outcomes.append(
-                    detect_pool_volume_spike(
-                        pool_id=pool.id,
-                        pool_name=pname,
-                        candles=candle_points,
-                        thresholds=cfg,
-                    )
+                vol_outcome = detect_pool_volume_spike(
+                    pool_id=pool.id,
+                    pool_name=pname,
+                    candles=candle_points,
+                    thresholds=cfg,
                 )
+                outcomes.append(vol_outcome)
+
+                # Snapshot-based volume fallback runs ONLY when OHLCV history is insufficient,
+                # preventing duplicate volume anomaly events for the same pool and window.
+                if vol_outcome.status != "ok":
+                    vol_snap_points = [
+                        PoolVolumeSnapshotPoint(
+                            snapshot_id=r.id,
+                            raw_api_response_id=r.raw_api_response_id,
+                            volume_1h_usd=r.pool_volume_1h_usd,
+                            liquidity_usd=r.pool_liquidity_usd,
+                            observed_at=r.observed_at,
+                            source=r.source,
+                        )
+                        for r in ps_rows
+                    ]
+                    outcomes.append(
+                        detect_pool_snapshot_volume_anomaly(
+                            pool_id=pool.id,
+                            pool_name=pname,
+                            snapshots=vol_snap_points,
+                            thresholds=cfg,
+                            now_utc=datetime.now(timezone.utc),
+                        )
+                    )
             except Exception as exc:
                 errors.append(sanitize_text(f"pool_volume_spike[{pname}]: {type(exc).__name__}: {exc}"))
 
@@ -506,6 +573,143 @@ async def run_intelligence_detection(
                 )
             except Exception as exc:
                 errors.append(sanitize_text(f"price_dislocation[{label}@{pname}]: {type(exc).__name__}: {exc}"))
+
+        # J. Emerging / probation pool lightweight detection (strictly probation pools only; no OHLCV/trades).
+        probation_pools = list(
+            (
+                await session.execute(
+                    select(Pool).where(Pool.monitoring_status == "probation")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if probation_pools:
+            prob_pool_ids = [p.id for p in probation_pools]
+            prob_base_links = list(
+                (
+                    await session.execute(
+                        select(TokenPool).where(
+                            TokenPool.pool_id.in_(prob_pool_ids),
+                            TokenPool.token_position == 0,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            prob_base_by_pool = {tp.pool_id: tp.asset_id for tp in prob_base_links}
+            now_utc = datetime.now(timezone.utc)
+            for prob_pool in probation_pools:
+                pname = prob_pool.name or prob_pool.pool_address[:8]
+                try:
+                    latest_prob_snap = (
+                        await session.execute(
+                            select(PoolSnapshot)
+                            .where(PoolSnapshot.pool_id == prob_pool.id)
+                            .order_by(desc(PoolSnapshot.observed_at))
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if latest_prob_snap is not None:
+                        latest_pool_snap_by_pool[prob_pool.id] = latest_prob_snap
+                    obs = ProbationPoolObservation(
+                        pool_id=prob_pool.id,
+                        pool_address=prob_pool.pool_address,
+                        pool_name=pname,
+                        base_asset_id=prob_base_by_pool.get(prob_pool.id),
+                        discovery_source=prob_pool.discovery_source,
+                        discovered_at=prob_pool.discovered_at,
+                        probation_started_at=prob_pool.probation_started_at,
+                        probation_expires_at=prob_pool.probation_expires_at,
+                        probation_observation_count=prob_pool.probation_observation_count,
+                        liquidity_usd=latest_prob_snap.pool_liquidity_usd if latest_prob_snap else None,
+                        volume_24h_usd=latest_prob_snap.pool_volume_24h_usd if latest_prob_snap else None,
+                        buys_24h=latest_prob_snap.buys_24h if latest_prob_snap else None,
+                        sells_24h=latest_prob_snap.sells_24h if latest_prob_snap else None,
+                        observed_at=latest_prob_snap.observed_at if latest_prob_snap else None,
+                        snapshot_id=latest_prob_snap.id if latest_prob_snap else None,
+                        raw_api_response_id=(
+                            latest_prob_snap.raw_api_response_id if latest_prob_snap else None
+                        ),
+                        source=latest_prob_snap.source if latest_prob_snap else None,
+                    )
+                    outcomes.append(
+                        detect_emerging_pool_activity(obs=obs, thresholds=cfg, now_utc=now_utc)
+                    )
+                except Exception as exc:
+                    errors.append(
+                        sanitize_text(f"emerging_pool_activity[{pname}]: {type(exc).__name__}: {exc}")
+                    )
+
+        # K & L. Cross-pool divergence & token-level multi-pool aggregation (eligible/monitored pools only).
+        base_by_pool: dict = {}
+        quote_by_pool: dict = {}
+        for tp in token_pools:
+            if tp.token_position == 0:
+                base_by_pool[tp.pool_id] = tp.asset_id
+            elif tp.token_position == 1:
+                quote_by_pool[tp.pool_id] = tp.asset_id
+
+        obs_by_base_asset: dict = defaultdict(list)
+        for pool in pools:
+            snap = latest_pool_snap_by_pool.get(pool.id)
+            base_aid = base_by_pool.get(pool.id)
+            if snap is None or base_aid is None:
+                continue
+            quote_aid = quote_by_pool.get(pool.id)
+            quote_asset = assets_by_id.get(quote_aid) if quote_aid is not None else None
+            obs_by_base_asset[base_aid].append(
+                TrackedPoolObservation(
+                    pool_id=pool.id,
+                    pool_address=pool.pool_address,
+                    pool_name=pool.name or pool.pool_address[:8],
+                    dex_slug=None,
+                    base_asset_id=base_aid,
+                    quote_asset_id=quote_aid,
+                    quote_symbol=quote_asset.symbol if quote_asset is not None else None,
+                    base_price_usd=snap.pool_base_price_usd,
+                    liquidity_usd=snap.pool_liquidity_usd,
+                    volume_24h_usd=snap.pool_volume_24h_usd,
+                    observed_at=snap.observed_at,
+                    snapshot_id=snap.id,
+                    raw_api_response_id=snap.raw_api_response_id,
+                    source=snap.source,
+                )
+            )
+
+        for base_aid, pool_obs_list in obs_by_base_asset.items():
+            if len(pool_obs_list) < 2:
+                continue
+            asset = assets_by_id.get(base_aid)
+            label = (asset.symbol or asset.mint_address[:8]) if asset is not None else str(base_aid)[:8]
+            try:
+                outcomes.append(
+                    detect_tracked_pool_price_divergence(
+                        asset_id=base_aid,
+                        symbol=label,
+                        observations=pool_obs_list,
+                        thresholds=cfg,
+                    )
+                )
+                outcomes.append(
+                    detect_tracked_pool_liquidity_comparison(
+                        asset_id=base_aid,
+                        symbol=label,
+                        observations=pool_obs_list,
+                        thresholds=cfg,
+                    )
+                )
+                outcomes.append(
+                    detect_token_multi_pool_activity(
+                        asset_id=base_aid,
+                        symbol=label,
+                        observations=pool_obs_list,
+                        thresholds=cfg,
+                    )
+                )
+            except Exception as exc:
+                errors.append(sanitize_text(f"cross_pool[{label}]: {type(exc).__name__}: {exc}"))
 
     # Enrich and persist detected events idempotently (ON CONFLICT DO NOTHING)
     events_created = 0
