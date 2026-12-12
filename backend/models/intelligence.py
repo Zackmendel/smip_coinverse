@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 import uuid
 from sqlalchemy import (
@@ -8,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Numeric,
     Text,
     desc,
     func,
@@ -33,6 +35,13 @@ ALLOWED_EVIDENCE_TYPES: tuple[str, ...] = (
 )
 
 
+ALLOWED_SIGNIFICANCE_TIERS: tuple[str, ...] = (
+    "detected_condition",
+    "meaningful_event",
+    "report_worthy",
+)
+
+
 class IntelligenceEvent(Base):
     """Deterministic market/liquidity/holder intelligence events."""
 
@@ -42,9 +51,23 @@ class IntelligenceEvent(Base):
             "severity IN ('info', 'warning', 'critical')",
             name="severity_valid",
         ),
+        CheckConstraint(
+            "significance_score IS NULL OR (significance_score >= 0 AND significance_score <= 100)",
+            name="significance_score_range",
+        ),
+        CheckConstraint(
+            "significance_tier IS NULL OR significance_tier IN ('detected_condition', 'meaningful_event', 'report_worthy')",
+            name="significance_tier_valid",
+        ),
+        CheckConstraint(
+            "observation_window_start IS NULL OR observation_window_end IS NULL OR observation_window_end >= observation_window_start",
+            name="observation_window_valid",
+        ),
         Index("ix_intelligence_events_detected_at", desc("detected_at")),
         Index("ix_intelligence_events_asset_detected", "asset_id", desc("detected_at")),
         Index("ix_intelligence_events_pool_detected", "pool_id", desc("detected_at")),
+        Index("ix_intelligence_events_group_detected", "event_group_key", desc("detected_at")),
+        Index("ix_intelligence_events_significance_detected", "significance_tier", desc("detected_at")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -68,6 +91,19 @@ class IntelligenceEvent(Base):
     source: Mapped[str] = mapped_column(Text, nullable=False, server_default="smip_intelligence")
     dedupe_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    significance_score: Mapped[Decimal | None] = mapped_column(Numeric(), nullable=True)
+    significance_tier: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rule_version: Mapped[str] = mapped_column(Text, nullable=False, server_default="v1")
+    observation_window_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    observation_window_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    event_group_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confidence_meta: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -54,10 +54,16 @@ async def acquire_pipeline_lock(
                         text("SELECT pg_advisory_unlock(:key)"),
                         {"key": lock_key},
                     )
-                except Exception:
-                    # If the connection dropped, PostgreSQL already released the session lock.
+                except BaseException:
+                    # If the connection dropped or the task was cancelled mid-unlock,
+                    # invalidate the pooled connection so a session holding the advisory
+                    # lock is never returned to the pool (closing it releases the lock).
+                    try:
+                        await conn.invalidate()
+                    except BaseException:
+                        pass
                     logger.warning(
-                        "Unable to explicitly unlock advisory lock %s (session likely closed).",
+                        "Unable to explicitly unlock advisory lock %s; invalidated connection.",
                         lock_key,
                     )
 

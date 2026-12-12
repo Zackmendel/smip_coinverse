@@ -28,6 +28,25 @@
    - Deterministic intelligence and numeric/temporal report validation prior to publication.
    - `.env` and existing secrets/configuration preserved untouched.
 
+### 1.1 Numeric Precision and Presentation Policy
+
+SMIP strictly separates **analytical/storage precision** from **human-facing display presentation**:
+
+- **A. Storage and Analytical Calculations**
+  - Financial values remain exact Python `Decimal` values throughout ingestion, intelligence detection, scoring, and validation (no binary `float` intermediates or `math.log10` conversions).
+  - PostgreSQL financial columns use unconstrained `NUMERIC` and must never be prematurely rounded or truncated.
+  - All analytical calculations operate on exact underlying values—never on abbreviated display strings.
+- **B. Human-Facing Presentation**
+  - Large USD and quantity metrics use readable magnitude abbreviations: `K`, `M`, `B`, and `T` (e.g., `$1.25K`, `$2.45M`, `$123.46B`).
+  - Precision adapts to metric type and magnitude: token prices retain enough decimal places to remain meaningful (especially sub-cent tokens), percentages generally display two decimal places, and significance scores display two decimal places.
+- **C. Evidence and Traceability**
+  - Published reports and UI views use formatted values as their primary presentation.
+  - Exact underlying `Decimal` values remain preserved and accessible in structured report evidence (`report_evidence.evidence_snapshot`) and detail/inspection views.
+  - Display rounding must never overwrite stored observations or analytical evidence.
+- **D. Shared Implementation Boundary**
+  - Presentation formatting must be implemented through shared backend/frontend formatting utilities rather than ad-hoc formatting logic inside individual detectors, report generators, or UI components.
+  - Analytical precision and display formatting remain separate concerns.
+
 ---
 
 ## 2. Existing V1 Architecture & Schema Inventory
@@ -282,11 +301,12 @@ All changes below are **identified in advance** and strictly additive; none are 
 
 | Planned Revision | Phase | Additive Schema Changes |
 |---|---|---|
-| `0009_pool_discovery_and_coverage` | V2.1 | Add discovery, probation, tiering, failure, and inactivity columns to `pools` (`discovery_source`, `discovered_at`, `monitoring_status` CHECK IN `('discovered','probation','eligible','monitored','inactive','excluded')`, `monitoring_tier` SMALLINT CHECK IN `(1,2,3)`, `exclusion_reason`, `probation_started_at`, `probation_expires_at`, `probation_observation_count`, `low_activity_since`, `last_observed_at`, `consecutive_failures`, `last_failure_at`, `last_failure_reason`) and `assets` (`discovery_source`, `discovered_at`, `is_watchlist`); add indexes on `(monitoring_status, monitoring_tier, last_observed_at)` and `probation_expires_at`. |
-| `0010_expanded_intelligence_events` | V2.2 | Add `significance_score` (`NUMERIC`), `rule_version` (`TEXT`), `observation_window_start` / `observation_window_end` (`TIMESTAMPTZ`), `event_group_key` (`TEXT`), and `confidence_meta` (`JSONB`) to `intelligence_events`; add index on `(event_group_key, detected_at)`. |
-| `0011_hierarchical_reporting_and_publication` | V2.3 | Extend `ai_reports` with `report_type`, `visibility` (`'public'`, `'internal'`, `'private'`), `publication_status` (`'unpublished'`, `'published'`, `'withheld'`), `validation_status` (`'pending'`, `'passed'`, `'failed'`, `'legacy_unverified'`), `slug` (unique partial index where not null), `version`, `coverage_start_at`, `coverage_end_at`, `published_at`, `validation_errors_json`; backfill existing V1 rows to `report_type='legacy_v1'`, `visibility='internal'`, `publication_status='unpublished'`, `validation_status='legacy_unverified'`; add DB `CHECK` ensuring `publication_status='published'` requires `visibility='public' AND validation_status='passed' AND slug IS NOT NULL AND published_at IS NOT NULL`; widen `scope_type` CHECK to include `'ecosystem'`; widen `report_trigger_claims.trigger_type` and `scope_type` CHECKs; add `report_relations` table with typed nullable FKs (`related_report_id`, `intelligence_event_id`, `asset_id`, `pool_id`, `news_item_id`), exact-one-target `CHECK`, type-to-target alignment `CHECK`, no-self-reference `CHECK`, and per-target partial unique indexes (Section 4.5). |
-| `0012_sentiment_and_onchain_metrics` | V2.5 | Add `market_sentiment_snapshots` table (composite score, classification, observation window, contributing indicators JSONB, completeness, methodology version) and `onchain_activity_snapshots` table (explicitly separating `activity_scope IN ('dex_aggregate', 'network')` with coverage metadata). |
-| `0013_subscriber_workspace` | V2.6 | Add subscriber auth/RBAC, `user_watchlists`, `user_alert_rules`, `user_research_requests`, and `owner_user_id` scoping on private `ai_reports`. |
+| `0009_pool_discovery_and_coverage` | V2.1 (Checkpoint 1) | Add discovery, probation, tiering, failure, and inactivity columns to `pools` (`discovery_source`, `discovered_at`, `monitoring_status` CHECK IN `('discovered','probation','eligible','monitored','inactive','excluded')`, `monitoring_tier` SMALLINT CHECK IN `(1,2,3)`, `exclusion_reason`, `probation_started_at`, `probation_expires_at`, `probation_observation_count`, `low_activity_since`, `last_observed_at`, `last_attempted_at`, `next_retry_after`, `consecutive_failures`, `last_failure_at`, `last_failure_reason`) and `assets` (`discovery_source`, `discovered_at`, `is_watchlist`); add indexes on `(monitoring_status, monitoring_tier, last_observed_at)`, `(monitoring_status, next_retry_after, last_attempted_at)`, and `probation_expires_at`. *(Completed)* |
+| `0010_pool_deep_detail_cursor` | V2.1 (Checkpoint 2) | Add `last_deep_detail_attempted_at` (`TIMESTAMPTZ NULL`) and partial index `ix_pools_deep_detail_cursor` on `(monitoring_tier, last_deep_detail_attempted_at) WHERE monitoring_status IN ('eligible', 'monitored')` to guarantee independent fair deep-detail rotation across Tier 1 and Tier 2 pools. *(Completed)* |
+| `0011_expanded_intelligence_events` | V2.2 (Checkpoint 1) | Add `significance_score` (`NUMERIC`, nullable for legacy rows, `0..100`), `significance_tier` (`TEXT`, nullable for legacy rows, canonical values `CHECK IN ('detected_condition', 'meaningful_event', 'report_worthy')`), `rule_version` (`TEXT NOT NULL DEFAULT 'v1'`), `observation_window_start` / `observation_window_end` (`TIMESTAMPTZ`), `event_group_key` (`TEXT`), and `confidence_meta` (`JSONB NOT NULL DEFAULT '{}'`) to `intelligence_events`; add indexes on `(event_group_key, detected_at DESC)` and `(significance_tier, detected_at DESC)`. |
+| `0012_hierarchical_reporting_and_publication` | V2.3 | Extend `ai_reports` with `report_type`, `visibility` (`'public'`, `'internal'`, `'private'`), `publication_status` (`'unpublished'`, `'published'`, `'withheld'`), `validation_status` (`'pending'`, `'passed'`, `'failed'`, `'legacy_unverified'`), `slug` (unique partial index where not null), `version`, `coverage_start_at`, `coverage_end_at`, `published_at`, `validation_errors_json`; backfill existing V1 rows to `report_type='legacy_v1'`, `visibility='internal'`, `publication_status='unpublished'`, `validation_status='legacy_unverified'`; add DB `CHECK` ensuring `publication_status='published'` requires `visibility='public' AND validation_status='passed' AND slug IS NOT NULL AND published_at IS NOT NULL`; widen `scope_type` CHECK to include `'ecosystem'`; widen `report_trigger_claims.trigger_type` and `scope_type` CHECKs; add `report_relations` table with typed nullable FKs (`related_report_id`, `intelligence_event_id`, `asset_id`, `pool_id`, `news_item_id`), exact-one-target `CHECK`, type-to-target alignment `CHECK`, no-self-reference `CHECK`, and per-target partial unique indexes (Section 4.5). |
+| `0013_sentiment_and_onchain_metrics` | V2.5 | Add `market_sentiment_snapshots` table (composite score, classification, observation window, contributing indicators JSONB, completeness, methodology version) and `onchain_activity_snapshots` table (explicitly separating `activity_scope IN ('dex_aggregate', 'network')` with coverage metadata). |
+| `0014_subscriber_workspace` | V2.6 | Add subscriber auth/RBAC, `user_watchlists`, `user_alert_rules`, `user_research_requests`, and `owner_user_id` scoping on private `ai_reports`. |
 
 *(Every migration preserves `smip_app` least-privilege grants and leaves append-only triggers on `report_evidence` and `report_approvals` untouched.)*
 

@@ -1,9 +1,14 @@
 """Deterministic intelligence engine orchestrating PostgreSQL queries, pure detectors, and idempotent event persistence."""
 
+from dataclasses import replace
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
+from typing import Any
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.ingestion.runner import sanitize_text
+from backend.ingestion.timestamps import parse_utc_timestamp
 from backend.intelligence.detectors import (
     CandlePoint,
     HolderPoint,
@@ -18,12 +23,187 @@ from backend.intelligence.detectors import (
     detect_pool_volume_spike,
     detect_price_dislocation,
 )
+from backend.intelligence.scoring import (
+    ScoringInputs,
+    build_event_group_key,
+    score_detected_event,
+)
 from backend.intelligence.thresholds import IntelligenceThresholds
-from backend.intelligence.types import DetectorOutcome, IntelligenceRunSummary
+from backend.intelligence.types import DetectedEvent, DetectorOutcome, IntelligenceRunSummary
 from backend.models.onchain import OhlcvCandle, PoolTrade, TokenHolderSnapshot
 from backend.models.registry import Asset, Pool, TokenPool
 from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
 from backend.repositories.intelligence import insert_intelligence_event_idempotent
+
+# Routine pool-scoped anomaly detectors operate ONLY on pools that have passed
+# eligibility checks (`eligible` or `monitored`). `probation` pools are reserved
+# for the dedicated emerging-pool detector (Checkpoint 2); `discovered`, `inactive`,
+# and `excluded` pools are outside routine pool monitoring.
+ROUTINE_DETECTION_POOL_STATUSES: tuple[str, ...] = ("eligible", "monitored")
+
+
+def _as_decimal(val: Any) -> Decimal | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, Decimal):
+        return val if val.is_finite() else None
+    try:
+        dec = Decimal(str(val))
+        return dec if dec.is_finite() else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _extract_threshold_ratio(ev: DetectedEvent, cfg: IntelligenceThresholds) -> Decimal | None:
+    m = ev.metrics
+    et = ev.event_type
+    if et.startswith("aggregated_price_move_"):
+        ret = _as_decimal(m.get("return_pct"))
+        horizon = et.rsplit("_", 1)[-1]
+        thresh = {
+            "1h": cfg.price_move_1h_warning_pct,
+            "24h": cfg.price_move_24h_warning_pct,
+            "7d": cfg.price_move_7d_warning_pct,
+        }.get(horizon)
+        if ret is not None and thresh and thresh > 0:
+            return abs(ret) / thresh
+    elif et == "aggregated_volatility_spike":
+        std = _as_decimal(m.get("log_return_std"))
+        if std is not None and cfg.volatility_warning_log_std > 0:
+            return abs(std) / cfg.volatility_warning_log_std
+    elif et == "price_dislocation":
+        diff = _as_decimal(m.get("pct_diff"))
+        if diff is not None and cfg.dislocation_warning_pct > 0:
+            return abs(diff) / cfg.dislocation_warning_pct
+    elif et == "pool_volume_spike":
+        ratio = _as_decimal(m.get("spike_ratio"))
+        if ratio is not None and cfg.volume_spike_warning_ratio > 0:
+            return abs(ratio) / cfg.volume_spike_warning_ratio
+    elif et == "liquidity_shift":
+        pct = _as_decimal(m.get("pct_change"))
+        if pct is not None and cfg.liquidity_shift_warning_pct > 0:
+            return abs(pct) / cfg.liquidity_shift_warning_pct
+    elif et == "orderflow_imbalance":
+        imb = _as_decimal(m.get("imbalance"))
+        if imb is not None and cfg.orderflow_warning_imbalance > 0:
+            return abs(imb) / cfg.orderflow_warning_imbalance
+    elif et == "anomalous_trade":
+        vol = _as_decimal(m.get("pool_volume_usd"))
+        if vol is not None and cfg.anomalous_trade_abs_warning_usd > 0:
+            return abs(vol) / cfg.anomalous_trade_abs_warning_usd
+    elif et == "unclassified_holder_concentration":
+        pct = _as_decimal(m.get("top_n_pct_supply"))
+        if pct is not None and cfg.holder_unclassified_warning_pct > 0:
+            return abs(pct) / cfg.holder_unclassified_warning_pct
+    return None
+
+
+def _extract_observation_window(ev: DetectedEvent) -> tuple[datetime | None, datetime | None]:
+    m = ev.metrics
+    end = ev.detected_at
+    for start_key in ("prior_observed_at", "window_start", "earliest_observed_at"):
+        raw = m.get(start_key)
+        if raw is not None:
+            try:
+                start = parse_utc_timestamp(raw, field_name=start_key)
+                if start <= end:
+                    return start, end
+            except ValueError:
+                pass
+    et = ev.event_type
+    if et.endswith("_1h") or et == "orderflow_imbalance" or et == "pool_volume_spike":
+        return end - timedelta(hours=1), end
+    if et.endswith("_24h"):
+        return end - timedelta(hours=24), end
+    if et.endswith("_7d"):
+        return end - timedelta(days=7), end
+    return end, end
+
+
+def _enrich_detected_event(
+    ev: DetectedEvent,
+    *,
+    cfg: IntelligenceThresholds,
+    pool_snap: PoolSnapshot | None = None,
+    mkt_snap: TokenMarketSnapshot | None = None,
+) -> DetectedEvent:
+    """Attach deterministic significance score, canonical tier, grouping key, window, and confidence metadata."""
+    liquidity_usd = (
+        pool_snap.pool_liquidity_usd
+        if pool_snap is not None
+        else _as_decimal(ev.metrics.get("current_liquidity_usd") or ev.metrics.get("pool_liquidity_usd"))
+    )
+    volume_usd = (
+        pool_snap.pool_volume_24h_usd
+        if pool_snap is not None
+        else (
+            mkt_snap.aggregated_volume_24h_usd
+            if mkt_snap is not None
+            else _as_decimal(
+                ev.metrics.get("total_volume_usd")
+                or ev.metrics.get("current_volume_usd")
+                or ev.metrics.get("pool_volume_usd")
+            )
+        )
+    )
+    threshold_ratio = _extract_threshold_ratio(ev, cfg)
+    present_fields = sum(1 for v in (threshold_ratio, liquidity_usd, volume_usd) if v is not None)
+    completeness = (Decimal(1 + present_fields) / Decimal(4)).quantize(
+        Decimal("0.0001"), rounding=ROUND_HALF_EVEN
+    )
+
+    def _usd_data_state(val: Decimal | None) -> str:
+        if val is None:
+            return "missing"
+        if val == Decimal("0"):
+            return "zero"
+        return "positive" if val > Decimal("0") else "non_positive"
+
+    assessment = score_detected_event(
+        ScoringInputs(
+            severity=ev.severity,
+            threshold_ratio=threshold_ratio,
+            liquidity_usd=liquidity_usd,
+            volume_usd=volume_usd,
+            evidence_completeness=completeness,
+            is_stale=False,
+            has_sufficient_history=True,
+        )
+    )
+    win_start, win_end = _extract_observation_window(ev)
+    group_key = build_event_group_key(
+        event_type=ev.event_type,
+        detected_at=ev.detected_at,
+        asset_id=ev.asset_id,
+        pool_id=ev.pool_id,
+    )
+    confidence_meta = {
+        **ev.confidence_meta,
+        "evidence_completeness": str(completeness),
+        "threshold_ratio": str(threshold_ratio) if threshold_ratio is not None else None,
+        "has_liquidity_context": liquidity_usd is not None,
+        "has_volume_context": volume_usd is not None,
+        "liquidity_data_state": _usd_data_state(liquidity_usd),
+        "volume_data_state": _usd_data_state(volume_usd),
+        "score_breakdown": {
+            "severity_points": str(assessment.severity_points),
+            "excess_points": str(assessment.excess_points),
+            "depth_points": str(assessment.depth_points),
+            "completeness_points": str(assessment.completeness_points),
+            "quality_penalty": str(assessment.quality_penalty),
+            "cap_applied": assessment.cap_applied,
+        },
+    }
+    return replace(
+        ev,
+        significance_score=assessment.score,
+        significance_tier=assessment.tier,
+        rule_version=ev.rule_version or "v1",
+        observation_window_start=ev.observation_window_start or win_start,
+        observation_window_end=ev.observation_window_end or win_end,
+        event_group_key=ev.event_group_key or group_key,
+        confidence_meta=confidence_meta,
+    )
 
 
 async def run_intelligence_detection(
@@ -50,9 +230,33 @@ async def run_intelligence_detection(
     )
 
     async with session_factory() as session:
+        # Token-level V1 detectors continue to operate over all active assets unchanged.
         assets = list((await session.execute(select(Asset).where(Asset.is_active.is_(True)))).scalars().all())
-        pools = list((await session.execute(select(Pool))).scalars().all())
-        token_pools = list((await session.execute(select(TokenPool))).scalars().all())
+        # Routine pool-scoped detectors operate ONLY on `eligible` and `monitored` pools.
+        # `probation`, `discovered`, `inactive`, and `excluded` pools are excluded from routine detection.
+        pools = list(
+            (
+                await session.execute(
+                    select(Pool).where(Pool.monitoring_status.in_(ROUTINE_DETECTION_POOL_STATUSES))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        eligible_pool_ids = {p.id for p in pools}
+        token_pools = (
+            list(
+                (
+                    await session.execute(
+                        select(TokenPool).where(TokenPool.pool_id.in_(eligible_pool_ids))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if eligible_pool_ids
+            else []
+        )
 
         assets_by_id = {a.id: a for a in assets}
         pools_by_id = {p.id: p for p in pools}
@@ -303,11 +507,20 @@ async def run_intelligence_detection(
             except Exception as exc:
                 errors.append(sanitize_text(f"price_dislocation[{label}@{pname}]: {type(exc).__name__}: {exc}"))
 
-    # Persist detected events idempotently (ON CONFLICT DO NOTHING)
+    # Enrich and persist detected events idempotently (ON CONFLICT DO NOTHING)
     events_created = 0
     events_deduplicated = 0
     created_event_ids: list = []
-    all_events = [ev for outcome in outcomes for ev in outcome.events]
+    all_events = [
+        _enrich_detected_event(
+            ev,
+            cfg=cfg,
+            pool_snap=latest_pool_snap_by_pool.get(ev.pool_id) if ev.pool_id is not None else None,
+            mkt_snap=latest_market_by_asset.get(ev.asset_id) if ev.asset_id is not None else None,
+        )
+        for outcome in outcomes
+        for ev in outcome.events
+    ]
     if all_events:
         async with session_factory() as session:
             for ev in all_events:

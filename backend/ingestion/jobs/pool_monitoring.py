@@ -74,10 +74,38 @@ def _resolve_policies(ctx: IngestionContext) -> tuple[PoolMonitoringPolicy, Pool
 async def run_pool_monitoring_job(
     ctx: IngestionContext,
     handle: JobRunHandle,
+    *,
+    lock_held: bool = False,
 ) -> PoolMonitoringOutcome:
-    """Execute one bounded, fair three-tier pool monitoring cycle."""
+    """Execute one bounded, fair three-tier pool monitoring cycle.
+
+    When invoked directly (e.g., via manual CLI `ingest --job pool_monitoring`),
+    acquires `POOL_INGESTION_ADVISORY_LOCK_KEY` so it cannot overlap with
+    `run_pool_monitoring_locked`, `pools`, or `pool_details`. When invoked from
+    `run_pool_monitoring_locked`, `lock_held=True` avoids nested lock acquisition.
+    """
     if ctx.onchain is None:
         raise RuntimeError("OnchainProvider is not configured on IngestionContext")
+
+    if not lock_held:
+        from backend.pipeline.locks import acquire_pool_ingestion_lock
+
+        async with acquire_pool_ingestion_lock(ctx.session_factory) as acquired:
+            if not acquired:
+                handle.record_error(
+                    "pool_monitoring: skipped because pool ingestion lock is held by another job"
+                )
+                return PoolMonitoringOutcome()
+            return await _execute_pool_monitoring_cycle(ctx, handle)
+
+    return await _execute_pool_monitoring_cycle(ctx, handle)
+
+
+async def _execute_pool_monitoring_cycle(
+    ctx: IngestionContext,
+    handle: JobRunHandle,
+) -> PoolMonitoringOutcome:
+    """Core bounded monitoring execution assuming pool-ingestion lock is already held."""
 
     mon_policy, life_policy = _resolve_policies(ctx)
     network = ctx.watchlist.network
@@ -405,10 +433,14 @@ async def run_pool_monitoring_locked(
     async with acquire_pipeline_lock(engine, lock_key=lock_key) as acquired:
         if not acquired:
             return False, None
+
+        async def _locked_job(job_ctx: IngestionContext, job_handle: JobRunHandle):
+            return await run_pool_monitoring_job(job_ctx, job_handle, lock_held=True)
+
         summary = await run_ingestion_job(
             ctx,
             job_name="pool_monitoring",
             source="onchain",
-            job_fn=run_pool_monitoring_job,
+            job_fn=_locked_job,
         )
         return True, summary

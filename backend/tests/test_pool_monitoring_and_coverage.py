@@ -793,3 +793,72 @@ async def test_coverage_tier_specific_freshness_slas_and_exclusions_pg() -> None
             await session.execute(delete(Pool).where(Pool.pool_address.in_(test_addrs)))
             await session.commit()
         await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_pool_ingestion_lock_manual_exclusion_and_cancellation_release_pg() -> None:
+    """Verify manual `pool_monitoring` respects shared lock and cancellation releases lock cleanly."""
+    import asyncio
+
+    db_settings = get_database_settings()
+    engine = create_engine_from_url(db_settings.require_database_url())
+    session_factory = create_session_factory(engine)
+    created_run_ids: list[uuid.UUID] = []
+
+    class _NoopOnchain:
+        called = False
+
+        async def gt_get_multi_pools(self, *args, **kwargs):
+            self.called = True
+            return OnchainResponse(data={"data": []})
+
+    onchain = _NoopOnchain()
+    ctx = IngestionContext(
+        session_factory=session_factory,
+        watchlist=WatchlistConfig(schema_version=1, network="solana", assets=(), pools=()),
+        onchain=onchain,
+    )
+
+    try:
+        # 1. Direct/manual `run_pool_monitoring_job` (as invoked by `ingest --job pool_monitoring`)
+        #    must skip cleanly when POOL_INGESTION_ADVISORY_LOCK_KEY is already held.
+        async with acquire_pipeline_lock(engine, lock_key=POOL_INGESTION_ADVISORY_LOCK_KEY) as held:
+            assert held is True
+            manual_summary = await run_ingestion_job(
+                ctx,
+                job_name="pool_monitoring",
+                source="onchain",
+                job_fn=run_pool_monitoring_job,
+            )
+            created_run_ids.append(manual_summary.run_id)
+            assert manual_summary.status == "failed"
+            assert any("pool ingestion lock is held" in e for e in manual_summary.errors)
+            assert onchain.called is False
+
+        # 2. Cancelling a coroutine holding the session advisory lock must release the lock
+        #    so a subsequent acquisition succeeds immediately without leaking a locked session.
+        lock_acquired_event = asyncio.Event()
+
+        async def _holder() -> None:
+            async with acquire_pipeline_lock(engine, lock_key=POOL_INGESTION_ADVISORY_LOCK_KEY) as acq:
+                assert acq is True
+                lock_acquired_event.set()
+                await asyncio.sleep(60)
+
+        task = asyncio.create_task(_holder())
+        await lock_acquired_event.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        async with acquire_pipeline_lock(engine, lock_key=POOL_INGESTION_ADVISORY_LOCK_KEY) as reacquired:
+            assert reacquired is True
+    finally:
+        async with session_factory() as session:
+            if created_run_ids:
+                await session.execute(
+                    delete(IngestionRun).where(IngestionRun.id.in_(created_run_ids))
+                )
+            await session.commit()
+        await engine.dispose()
