@@ -712,11 +712,11 @@ There are two distinct workflows:
 
 The existing Telegram integration should not be repurposed to automatically distribute every public report.
 
-## 12.4 Commercial Scope
+## 12.4 Authentication & Commercial Scope
 
-Authentication, subscriptions, billing and paid-tier entitlements are not required to deliver the initial V2 public research experience.
-
-They should be designed and implemented when the subscriber workspace is prioritised.
+- **Initial single-administrator Solana wallet authentication (implemented in V2.4):** Signature-only Solana wallet authentication (Phantom initially, extensible to other Solana wallets) protects internal reports, drafts, withheld reports, the Review Desk, approval actions, and Telegram publishing controls for one configured administrator wallet (`SMIP_ADMIN_WALLET_ADDRESS`). Public research reading remains accessible without login.
+- **Future multi-user / subscriber workspace (V2.6):** Multi-user authorization, per-user resource ownership, personal watchlists, alerts, private research requests, and the Subscriber Review Desk will extend the V2.4 wallet-authentication foundation when V2.6 is implemented.
+- **Out of current product direction:** Public self-registration, email/password accounts, private-key custody, paid-tier billing, and subscription entitlements are not part of the current product direction.
 
 ---
 
@@ -993,12 +993,12 @@ Verification checkpoint:
 - Failed validation results in withholding or appropriate qualification.
 - Duplicate triggers do not create duplicate publications.
 
-## V2.4 — Research-First Editorial Homepage and Archive
+## V2.4 — Research-First Editorial Homepage, Archive and Administrator Wallet Authentication
 
-**Objective:** Transform the public website into the research publication experience.
+**Objective:** Transform the public website into the research publication experience while protecting administrative reporting workflows with single-administrator Solana wallet authentication.
 
 Deliverables:
-- New editorial homepage.
+- New editorial homepage (`/`), with V1 Market Overview dashboard restored under `/markets`.
 - Daily Brief lead story.
 - Latest research feed.
 - Market Movers section.
@@ -1006,11 +1006,12 @@ Deliverables:
 - Liquidity Watch section.
 - Emerging Tokens section.
 - External news section.
-- Sentiment section, subject to methodology readiness.
-- On-chain activity section, subject to data readiness.
+- Sentiment section, subject to methodology readiness (`not_implemented` until V2.5).
+- On-chain activity section, subject to data readiness (`not_implemented` until V2.5).
 - Compact market snapshot.
-- Report archive and filtering.
-- Permanent report reader pages.
+- Report archive and filtering (server-enforced public-only for visitors; complete archive gated to authenticated administrator).
+- Permanent report reader pages (`/reports/{slug}` and UUID compatibility).
+- Single-administrator Solana wallet authentication foundation (Migration `0013_admin_wallet_auth`, Ed25519 SIWS signature verification, PostgreSQL-backed one-time challenges and revocable sessions, `HttpOnly` cookies, CSRF/Origin validation) protecting internal reports, Review Desk, approvals, and Telegram publishing.
 - Responsive desktop and mobile layouts.
 
 Verification checkpoint:
@@ -1018,9 +1019,10 @@ Verification checkpoint:
 - Newly published reports appear in the feed.
 - The Daily Brief occupies the lead position.
 - Each report opens its permanent URL.
-- Existing Markets, token, pool and Intelligence functionality remains accessible.
+- Existing Markets (including V1 Market Overview), token, pool and Intelligence functionality remains accessible.
 - Missing or stale content is clearly labelled.
 - The homepage does not depend on frontend-side assembly of raw market data.
+- Public visitors can access only validated published public reports; internal reports, drafts, withheld reports, Review Desk, approvals, and Telegram endpoints require the authenticated administrator wallet.
 
 ## V2.5 — Market Sentiment and On-chain Intelligence
 
@@ -1045,10 +1047,10 @@ Verification checkpoint:
 
 ## V2.6 — Subscriber Intelligence Workspace
 
-**Objective:** Introduce personalised intelligence and user-controlled distribution.
+**Objective:** Introduce personalised intelligence and user-controlled distribution by extending the V2.4 wallet-authentication foundation to multiple authorised subscribers.
 
 Deliverables:
-- User authentication and authorisation.
+- Multi-user / subscriber authorisation and per-user data ownership (extending the V2.4 Solana wallet-authentication foundation; no public self-registration or email/password accounts).
 - User watchlists.
 - Token and pool tracking.
 - Personal intelligence feed.
@@ -1076,7 +1078,8 @@ Deliverables:
 - Report generation and validation tests.
 - Publication idempotency tests.
 - Homepage and report archive performance checks.
-- Security review.
+- Security review, including API and authentication rate limiting (required before public internet exposure).
+- Expired authentication challenge and session row cleanup/pruning.
 - Failure recovery checks.
 - Operational monitoring.
 - Backup and restore verification.
@@ -1116,7 +1119,8 @@ The following rules govern development.
 The following are not part of the initial V2 public research implementation:
 
 - Trading execution.
-- Wallet connections for trading.
+- Wallet connections for trading *(note: signature-only Solana wallet login without transactions or private-key custody is implemented in V2.4 for administrator access)*.
+- Public self-registration, email/password accounts, and private-key custody.
 - Price prediction models.
 - Cross-chain analytics.
 - Advanced wash-trading attribution.
