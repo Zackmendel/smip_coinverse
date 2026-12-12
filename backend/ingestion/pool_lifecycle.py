@@ -15,7 +15,6 @@ Design invariants:
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-import re
 from typing import Literal
 import uuid
 from sqlalchemy import func, or_, select, update
@@ -34,7 +33,9 @@ SELECTABLE_MONITORING_STATUSES: frozenset[str] = frozenset(
     {"probation", "eligible", "monitored"}
 )
 
-_SOLANA_BASE58_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+_BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+_BASE58_INDEX: dict[str, int] = {ch: idx for idx, ch in enumerate(_BASE58_ALPHABET)}
+SOLANA_PUBKEY_BYTE_LENGTH: int = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,10 +92,37 @@ class PoolDiscoveryConfig:
         )
 
 
+def decode_base58(value: str) -> bytes | None:
+    """Decode a Base58 string preserving leading '1' zero bytes; return None on invalid characters."""
+    if not value:
+        return None
+    num = 0
+    for ch in value:
+        digit = _BASE58_INDEX.get(ch)
+        if digit is None:
+            return None
+        num = num * 58 + digit
+
+    leading_zeros = 0
+    for ch in value:
+        if ch == "1":
+            leading_zeros += 1
+        else:
+            break
+
+    raw = b"" if num == 0 else num.to_bytes((num.bit_length() + 7) // 8, "big")
+    return (b"\x00" * leading_zeros) + raw
+
+
 def is_valid_solana_address(address: str | None) -> bool:
+    """Validate that a string decodes as valid Base58 to an exact 32-byte Solana public key."""
     if not address or not isinstance(address, str):
         return False
-    return bool(_SOLANA_BASE58_RE.match(address.strip()))
+    cleaned = address.strip()
+    if len(cleaned) < 32 or len(cleaned) > 44:
+        return False
+    decoded = decode_base58(cleaned)
+    return decoded is not None and len(decoded) == SOLANA_PUBKEY_BYTE_LENGTH
 
 
 def validate_pool_structure(
@@ -269,6 +297,44 @@ def apply_probation_entry(
         if pool.last_observed_at is None or obs > pool.last_observed_at:
             pool.last_observed_at = obs
         pool.last_attempted_at = now
+
+
+def reactivate_inactive_pool(
+    pool: Pool,
+    *,
+    observed_at: datetime,
+    attempted_at: datetime,
+    base_price_usd: Decimal | None,
+    liquidity_usd: Decimal | None,
+    volume_24h_usd: Decimal | None,
+    buys_24h: int | None,
+    sells_24h: int | None,
+    policy: PoolLifecyclePolicy,
+) -> bool:
+    """Explicitly reactivate an `inactive` pool into Tier 3 probation on a newer, qualifying observation.
+
+    Returns True if reactivated, False if the pool stays `inactive`.
+    """
+    if pool.monitoring_status != "inactive":
+        return False
+    obs = require_utc_datetime(observed_at, field_name="observed_at")
+    att = require_utc_datetime(attempted_at, field_name="attempted_at")
+    if pool.last_observed_at is not None and obs <= pool.last_observed_at:
+        return False
+
+    meets_criteria, has_complete_metrics, _ = evaluate_eligibility_metrics(
+        base_price_usd=base_price_usd,
+        liquidity_usd=liquidity_usd,
+        volume_24h_usd=volume_24h_usd,
+        buys_24h=buys_24h,
+        sells_24h=sells_24h,
+        policy=policy,
+    )
+    if not (meets_criteria and has_complete_metrics):
+        return False
+
+    apply_probation_entry(pool, now_utc=att, observed_at=obs, policy=policy)
+    return True
 
 
 def evaluate_pool_after_successful_observation(

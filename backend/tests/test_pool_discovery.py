@@ -2,10 +2,13 @@
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
+import subprocess
+import sys
 import uuid
 import httpx
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 
 import backend.models  # noqa: F401
 from backend.config import DatabaseSettings, Settings, get_database_settings
@@ -21,10 +24,13 @@ from backend.ingestion.pool_lifecycle import (
     build_selectable_pools_query,
     compute_retry_backoff,
     count_active_probation_pools,
+    decode_base58,
     evaluate_eligibility_metrics,
     evaluate_pool_after_successful_observation,
     evict_expired_probation_pools,
     is_pool_selectable_for_attempt,
+    is_valid_solana_address,
+    reactivate_inactive_pool,
     record_pool_observation_failure,
     record_pool_observation_success,
     validate_pool_structure,
@@ -137,6 +143,15 @@ def test_migration_0009_columns_and_constraints_registered_on_models() -> None:
     assert "pool_discovery" in JOB_REGISTRY
 
 
+def test_migration_0009_is_self_contained_without_seed_file_dependency() -> None:
+    mig_path = Path("database/migrations/versions/0009_pool_discovery_and_coverage.py")
+    src = mig_path.read_text(encoding="utf-8")
+    assert "watchlist.json" not in src
+    assert SOL_MINT in src
+    assert USDC_MINT in src
+    assert "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2" in src
+
+
 def test_discovery_config_bounds_enforced_by_settings() -> None:
     cfg = DatabaseSettings(_env_file=None)
     assert 1 <= cfg.pool_discovery_max_pages <= MAX_DISCOVERY_PAGES
@@ -247,6 +262,47 @@ async def test_gt_discover_pools_paginated_respects_max_results_and_max_pages(
 # ---------------------------------------------------------------------------
 # 3. Structural Validation, Probation, Eligibility & Retry/Backoff Unit Tests
 # ---------------------------------------------------------------------------
+
+
+def test_solana_base58_decode_and_32_byte_pubkey_validation() -> None:
+    # Valid 32-byte Solana addresses (System Program all-zeros and real mints/pools).
+    system_program = "1" * 32
+    assert decode_base58(system_program) == b"\x00" * 32
+    assert is_valid_solana_address(system_program) is True
+    assert is_valid_solana_address(SOL_MINT) is True
+    assert is_valid_solana_address(USDC_MINT) is True
+    assert is_valid_solana_address(TEST_POOL_1) is True
+
+    # Invalid Base58 characters ('0', 'O', 'I', 'l').
+    assert decode_base58("0" + "1" * 31) is None
+    assert is_valid_solana_address("0" + "1" * 31) is False
+    assert is_valid_solana_address("O" + "1" * 31) is False
+    assert is_valid_solana_address("I" + "1" * 31) is False
+    assert is_valid_solana_address("l" + "1" * 31) is False
+
+    # Valid Base58 alphabet & string length 32..44, but INVALID decoded byte length (!= 32 bytes).
+    assert len(decode_base58("1" * 33) or b"") == 33
+    assert is_valid_solana_address("1" * 33) is False  # 33 zero bytes
+    assert len(decode_base58("z" * 44) or b"") == 33
+    assert is_valid_solana_address("z" * 44) is False  # 33-byte overflow
+    assert len(decode_base58("2" * 32) or b"") < 32
+    assert is_valid_solana_address("2" * 32) is False  # < 32 bytes
+
+    policy = PoolLifecyclePolicy()
+    assert validate_pool_structure(
+        pool_address="z" * 44,
+        base_mint=SOL_MINT,
+        quote_mint=USDC_MINT,
+        dex_slug="raydium",
+        policy=policy,
+    ) == (False, "invalid_pool_address")
+    assert validate_pool_structure(
+        pool_address=TEST_POOL_1,
+        base_mint="1" * 33,
+        quote_mint=USDC_MINT,
+        dex_slug="raydium",
+        policy=policy,
+    ) == (False, "invalid_token_mint")
 
 
 def test_structural_validation_and_missing_metrics_rules() -> None:
@@ -684,5 +740,309 @@ async def test_pool_discovery_job_idempotency_probation_bounds_and_backoff_pg() 
             await session.execute(
                 delete(IngestionRun).where(IngestionRun.job_name == "pool_discovery")
             )
+            await session.commit()
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_rediscovery_preserves_excluded_inactive_probation_and_backoff_state_pg() -> None:
+    """Verify rediscovery cannot silently reset excluded/inactive/probation/eligible/backoff state."""
+    db_settings = get_database_settings()
+    engine = create_engine_from_url(db_settings.require_database_url())
+    session_factory = create_session_factory(engine)
+
+    test_pool_addrs = [TEST_POOL_1, TEST_POOL_2, TEST_POOL_3, TEST_POOL_4]
+    test_mints = [TEST_MINT_A, TEST_MINT_B]
+
+    class _FakeOnchainProvider:
+        def __init__(self, items: list[dict]) -> None:
+            self._items = items
+
+        async def gt_discover_pools_paginated(
+            self,
+            *,
+            network: str = "solana",
+            endpoint_type: str = "trending_pools",
+            query: str | None = None,
+            max_pages: int = 2,
+            max_results: int = 100,
+            pacer=None,
+        ):
+            from backend.providers.onchain import (
+                DiscoveryPageResult,
+                DiscoveryResourceEntry,
+                PaginatedPoolDiscoveryResult,
+            )
+
+            resp = OnchainResponse(data={"data": self._items})
+            entries = tuple(
+                DiscoveryResourceEntry(
+                    pool_address=it["attributes"]["address"],
+                    page=1,
+                    resource=it,
+                )
+                for it in self._items
+            )
+            return PaginatedPoolDiscoveryResult(
+                network=network,
+                endpoint_type=endpoint_type,
+                pages=(
+                    DiscoveryPageResult(
+                        page=1,
+                        endpoint=f"GET /onchain/networks/{network}/{endpoint_type}",
+                        request_params={"page": 1},
+                        response=resp,
+                        items_returned=len(self._items),
+                    ),
+                ),
+                entries=entries,
+                duplicates_skipped=0,
+                truncated_by_max_results=False,
+                truncated_by_max_pages=False,
+            )
+
+    try:
+        async with session_factory() as session:
+            await session.execute(delete(Pool).where(Pool.pool_address.in_(test_pool_addrs)))
+            await session.execute(delete(Asset).where(Asset.mint_address.in_(test_mints)))
+            await session.commit()
+
+        now = datetime.now(timezone.utc)
+        prob_start = now - timedelta(hours=5)
+        prob_exp = now + timedelta(hours=43)
+        low_act_since = now - timedelta(hours=100)
+        future_obs = now + timedelta(minutes=30)
+        future_retry = now + timedelta(minutes=45)
+
+        async with session_factory() as session:
+            dex = await upsert_dex(session, slug="raydium", name="Raydium")
+
+            # 1. Excluded pool with explicit exclusion_reason.
+            p_excl = await upsert_pool(
+                session,
+                pool_address=TEST_POOL_1,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_new_pools",
+                discovered_at=prob_start,
+                monitoring_status="excluded",
+                monitoring_tier=None,
+            )
+            p_excl.exclusion_reason = "unsupported_dex"
+
+            # 2. Inactive pool with low_activity_since (rediscovered with sub-threshold liquidity).
+            p_inact = await upsert_pool(
+                session,
+                pool_address=TEST_POOL_2,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_trending_pools",
+                discovered_at=prob_start,
+                monitoring_status="inactive",
+                monitoring_tier=None,
+            )
+            p_inact.low_activity_since = low_act_since
+
+            # 3. Existing probation pool (must not reset probation_started_at / probation_expires_at).
+            p_prob = await upsert_pool(
+                session,
+                pool_address=TEST_POOL_3,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_new_pools",
+                discovered_at=prob_start,
+                monitoring_status="probation",
+                monitoring_tier=3,
+            )
+            p_prob.probation_started_at = prob_start
+            p_prob.probation_expires_at = prob_exp
+            p_prob.probation_observation_count = 2
+            p_prob.last_observed_at = now - timedelta(hours=1)
+
+            # 4. Eligible pool with active failure/backoff and newer last_observed_at
+            # (rediscovery with non-newer observation must NOT clear failure/backoff!).
+            p_elig = await upsert_pool(
+                session,
+                pool_address=TEST_POOL_4,
+                dex_id=dex.id,
+                discovery_source="geckoterminal_trending_pools",
+                discovered_at=prob_start,
+                monitoring_status="eligible",
+                monitoring_tier=2,
+            )
+            p_elig.last_observed_at = future_obs
+            p_elig.consecutive_failures = 3
+            p_elig.last_failure_at = future_obs
+            p_elig.last_failure_reason = "HTTP 503"
+            p_elig.next_retry_after = future_retry
+            await session.commit()
+
+        policy = PoolLifecyclePolicy(max_probation_pools=10, probation_min_observations=5)
+        disc_cfg = PoolDiscoveryConfig(sources=("trending_pools",), max_pages=1, max_results=20)
+        fake_onchain = _FakeOnchainProvider(
+            [
+                _make_pool_resource(TEST_POOL_1, base_mint=TEST_MINT_A, quote_mint=USDC_MINT),
+                _make_pool_resource(
+                    TEST_POOL_2,
+                    base_mint=TEST_MINT_B,
+                    quote_mint=USDC_MINT,
+                    liquidity_usd="500",
+                    volume_24h_usd="100",
+                    buys_24h=1,
+                    sells_24h=0,
+                ),
+                _make_pool_resource(TEST_POOL_3, base_mint=TEST_MINT_A, quote_mint=USDC_MINT),
+                _make_pool_resource(TEST_POOL_4, base_mint=TEST_MINT_B, quote_mint=USDC_MINT),
+            ]
+        )
+        watchlist = WatchlistConfig(schema_version=1, network="solana", assets=(), pools=())
+        ctx = IngestionContext(
+            session_factory=session_factory,
+            watchlist=watchlist,
+            onchain=fake_onchain,
+            pool_discovery_config=disc_cfg,
+            pool_lifecycle_policy=policy,
+        )
+
+        summary = await run_ingestion_job(
+            ctx,
+            job_name="pool_discovery",
+            source="onchain",
+            job_fn=run_pool_discovery_job,
+        )
+        assert summary.status == "success"
+
+        async with session_factory() as session:
+            r1 = (await session.execute(select(Pool).where(Pool.pool_address == TEST_POOL_1))).scalar_one()
+            r2 = (await session.execute(select(Pool).where(Pool.pool_address == TEST_POOL_2))).scalar_one()
+            r3 = (await session.execute(select(Pool).where(Pool.pool_address == TEST_POOL_3))).scalar_one()
+            r4 = (await session.execute(select(Pool).where(Pool.pool_address == TEST_POOL_4))).scalar_one()
+
+            # 1. Excluded pool and exclusion_reason preserved untouched.
+            assert r1.monitoring_status == "excluded"
+            assert r1.exclusion_reason == "unsupported_dex"
+
+            # 2. Inactive pool with sub-threshold metrics stayed inactive (not reset to discovered).
+            assert r2.monitoring_status == "inactive"
+            assert r2.low_activity_since == low_act_since
+
+            # 3. Probation window preserved (not reset) while observation count incremented by 1.
+            assert r3.monitoring_status == "probation"
+            assert r3.probation_started_at == prob_start
+            assert r3.probation_expires_at == prob_exp
+            assert r3.probation_observation_count == 3
+
+            # 4. Eligible status and active failure/backoff preserved when discovery is not newer.
+            assert r4.monitoring_status == "eligible"
+            assert r4.monitoring_tier == 2
+            assert r4.consecutive_failures == 3
+            assert r4.next_retry_after == future_retry
+            assert r4.last_failure_reason == "HTTP 503"
+
+    finally:
+        async with session_factory() as session:
+            await session.execute(delete(Pool).where(Pool.pool_address.in_(test_pool_addrs)))
+            await session.execute(delete(Asset).where(Asset.mint_address.in_(test_mints)))
+            await session.execute(
+                delete(IngestionRun).where(IngestionRun.job_name == "pool_discovery")
+            )
+            await session.commit()
+        await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_migration_0009_backfill_classification_pg() -> None:
+    """Verify migration 0009 classifies known V1 watchlist vs. non-watchlist legacy rows accurately."""
+    db_settings = get_database_settings()
+    engine = create_engine_from_url(db_settings.require_database_url())
+    session_factory = create_session_factory(engine)
+    alembic_bin = str(Path(sys.executable).parent / "alembic")
+
+    v1_pool_addr = "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2"
+    legacy_non_wl_mint = TEST_MINT_B
+    legacy_non_wl_pool = TEST_POOL_4
+
+    try:
+        # 1. Downgrade to 0008 so we can seed pre-0009 rows (both watchlist and non-watchlist).
+        down = subprocess.run(
+            [alembic_bin, "-c", "database/alembic.ini", "downgrade", "0008_automated_report_triggers"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert down.returncode == 0, down.stderr
+
+        # Ensure known V1 watchlist rows + non-watchlist legacy rows exist under 0008 schema.
+        async with session_factory() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO assets (mint_address, symbol, name, is_active) "
+                    "VALUES (:m1, 'SOL', 'Wrapped SOL', true), (:m2, 'USDC', 'USD Coin', true), "
+                    "(:m3, 'BONK', 'Legacy Non-Watchlist Token', true) "
+                    "ON CONFLICT (mint_address) DO NOTHING"
+                ),
+                {"m1": SOL_MINT, "m2": USDC_MINT, "m3": legacy_non_wl_mint},
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO pools (pool_address, network, name) "
+                    "VALUES (:p1, 'solana', 'SOL / USDC'), (:p2, 'solana', 'Legacy Non-Watchlist Pool') "
+                    "ON CONFLICT (pool_address) DO NOTHING"
+                ),
+                {"p1": v1_pool_addr, "p2": legacy_non_wl_pool},
+            )
+            await session.commit()
+
+        # 2. Upgrade to 0009 and verify exact classification.
+        up = subprocess.run(
+            [alembic_bin, "-c", "database/alembic.ini", "upgrade", "head"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert up.returncode == 0, up.stderr
+
+        async with session_factory() as session:
+            sol = (await session.execute(select(Asset).where(Asset.mint_address == SOL_MINT))).scalar_one()
+            usdc = (await session.execute(select(Asset).where(Asset.mint_address == USDC_MINT))).scalar_one()
+            non_wl_asset = (
+                await session.execute(select(Asset).where(Asset.mint_address == legacy_non_wl_mint))
+            ).scalar_one()
+
+            wl_pool = (await session.execute(select(Pool).where(Pool.pool_address == v1_pool_addr))).scalar_one()
+            non_wl_pool = (
+                await session.execute(select(Pool).where(Pool.pool_address == legacy_non_wl_pool))
+            ).scalar_one()
+
+            # Known V1 watchlist assets: is_watchlist=True, discovery_source='watchlist_seed'.
+            assert sol.is_watchlist is True
+            assert sol.discovery_source == "watchlist_seed"
+            assert sol.discovered_at is not None
+            assert usdc.is_watchlist is True
+            assert usdc.discovery_source == "watchlist_seed"
+
+            # Non-watchlist legacy asset: is_watchlist=False, discovery_source='legacy_v1'.
+            assert non_wl_asset.is_watchlist is False
+            assert non_wl_asset.discovery_source == "legacy_v1"
+            assert non_wl_asset.discovered_at is not None
+
+            # Existing V1 pools: safe monitored Tier 1 defaults + accurate provenance.
+            assert wl_pool.discovery_source == "watchlist_seed"
+            assert wl_pool.monitoring_status == "monitored"
+            assert wl_pool.monitoring_tier == 1
+            assert non_wl_pool.discovery_source == "legacy_v1"
+            assert non_wl_pool.monitoring_status == "monitored"
+            assert non_wl_pool.monitoring_tier == 1
+
+    finally:
+        # Always leave DB at head and remove synthetic non-watchlist test rows.
+        subprocess.run(
+            [alembic_bin, "-c", "database/alembic.ini", "upgrade", "head"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        async with session_factory() as session:
+            await session.execute(delete(Pool).where(Pool.pool_address == legacy_non_wl_pool))
+            await session.execute(delete(Asset).where(Asset.mint_address == legacy_non_wl_mint))
             await session.commit()
         await engine.dispose()

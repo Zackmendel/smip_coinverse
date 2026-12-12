@@ -14,6 +14,17 @@ down_revision: Union[str, Sequence[str], None] = "0008_automated_report_triggers
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# Frozen V1 watchlist identifiers at the V2 migration boundary (commit 86c9fd8).
+# Kept inline and immutable so this migration is deterministic and self-contained,
+# never depending on external seed files that may change over time.
+V1_WATCHLIST_MINT_ADDRESSES: tuple[str, ...] = (
+    "So11111111111111111111111111111111111111112",  # WSOL (SOL)
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",  # USDC
+)
+V1_WATCHLIST_POOL_ADDRESSES: tuple[str, ...] = (
+    "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2",  # Raydium SOL / USDC
+)
+
 
 def upgrade() -> None:
     # 1. Asset discovery provenance & watchlist flag.
@@ -24,13 +35,27 @@ def upgrade() -> None:
         sa.Column("is_watchlist", sa.Boolean(), server_default=sa.text("false"), nullable=False),
     )
 
-    # Backfill existing V1 watchlist assets with safe, traceable defaults.
+    # Mark ONLY frozen V1 watchlist mints as `is_watchlist = true` / `'watchlist_seed'`.
+    # Any other pre-existing asset (e.g., constituent token upserted by pool ingestion)
+    # remains `is_watchlist = false` with `discovery_source = 'legacy_v1'`.
+    bind = op.get_bind()
+    bind.execute(
+        sa.text(
+            """
+            UPDATE assets
+            SET discovery_source = 'watchlist_seed',
+                discovered_at = created_at,
+                is_watchlist = true
+            WHERE mint_address IN :mints
+            """
+        ).bindparams(sa.bindparam("mints", expanding=True)),
+        {"mints": list(V1_WATCHLIST_MINT_ADDRESSES)},
+    )
     op.execute(
         """
         UPDATE assets
-        SET discovery_source = 'watchlist_seed',
-            discovered_at = created_at,
-            is_watchlist = true
+        SET discovery_source = 'legacy_v1',
+            discovered_at = created_at
         WHERE discovery_source IS NULL
         """
     )
@@ -76,16 +101,36 @@ def upgrade() -> None:
     op.add_column("pools", sa.Column("last_failure_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("pools", sa.Column("last_failure_reason", sa.Text(), nullable=True))
 
-    # Backfill existing V1 pools as actively monitored Tier 1 watchlist pools so
-    # they are never silently downgraded to inactive or excluded.
+    # Backfill existing V1 pools with safe monitored defaults so they are never
+    # silently downgraded to inactive or excluded; preserve accurate provenance
+    # by distinguishing frozen V1 watchlist pools from any other legacy V1 pools.
+    bind.execute(
+        sa.text(
+            """
+            UPDATE pools
+            SET discovery_source = 'watchlist_seed',
+                discovered_at = created_at,
+                monitoring_status = 'monitored',
+                monitoring_tier = 1
+            WHERE pool_address IN :pools
+            """
+        ).bindparams(sa.bindparam("pools", expanding=True)),
+        {"pools": list(V1_WATCHLIST_POOL_ADDRESSES)},
+    )
+    op.execute(
+        """
+        UPDATE pools
+        SET discovery_source = 'legacy_v1',
+            discovered_at = created_at,
+            monitoring_status = 'monitored',
+            monitoring_tier = 1
+        WHERE discovery_source IS NULL
+        """
+    )
     op.execute(
         """
         UPDATE pools p
-        SET discovery_source = 'watchlist_seed',
-            discovered_at = p.created_at,
-            monitoring_status = 'monitored',
-            monitoring_tier = 1,
-            last_observed_at = snap.latest_obs,
+        SET last_observed_at = snap.latest_obs,
             last_attempted_at = snap.latest_obs
         FROM (
             SELECT pool_id, MAX(observed_at) AS latest_obs
@@ -93,16 +138,6 @@ def upgrade() -> None:
             GROUP BY pool_id
         ) snap
         WHERE p.id = snap.pool_id
-        """
-    )
-    op.execute(
-        """
-        UPDATE pools
-        SET discovery_source = 'watchlist_seed',
-            discovered_at = created_at,
-            monitoring_status = 'monitored',
-            monitoring_tier = 1
-        WHERE discovery_source IS NULL
         """
     )
 

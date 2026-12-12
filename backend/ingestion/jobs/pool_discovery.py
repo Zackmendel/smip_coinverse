@@ -1,10 +1,17 @@
 """V2.1 bounded pool discovery ingestion job (GeckoTerminal / CoinGecko Onchain).
 
 Discovers Solana DEX pools across configured bounded GeckoTerminal discovery
-endpoints (`trending_pools`, `new_pools`, `pools`), persists raw page payloads
-for provenance, normalizes pool/token metadata, registers newly discovered
+endpoints (`trending_pools`, `new_pools`), persists raw page payloads for
+provenance, normalizes pool/token metadata, registers newly discovered
 assets/pools idempotently, and places structurally valid pools into bounded
-Tier 3 probation without overwriting newer or more authoritative observations.
+Tier 3 probation without overwriting newer or more authoritative observations
+or silently mutating existing lifecycle states.
+
+Coverage limitation:
+- `trending_pools` and `new_pools` (bounded by `max_pages` and `max_results`)
+  provide bounded discovery coverage of currently trending and newly created
+  pools reported by GeckoTerminal / CoinGecko Onchain. They do NOT prove
+  exhaustive Solana DEX pool coverage.
 """
 
 from dataclasses import dataclass
@@ -20,9 +27,9 @@ from backend.ingestion.pool_lifecycle import (
     PoolLifecyclePolicy,
     apply_probation_entry,
     count_active_probation_pools,
-    evaluate_eligibility_metrics,
     evaluate_pool_after_successful_observation,
     evict_expired_probation_pools,
+    reactivate_inactive_pool,
     validate_pool_structure,
 )
 from backend.ingestion.runner import JobRunHandle, utc_now
@@ -222,10 +229,15 @@ async def run_pool_discovery_job(
                 is_new = existing_pool is None
                 prior_last_observed = pool.last_observed_at
 
-                # Guard against overwriting newer observations with older discovery data.
+                # Guard against overwriting newer observations with older discovery data,
+                # and require a strictly newer observation (and post-failure fetch time)
+                # before advancing lifecycle state or clearing failure/backoff state.
                 should_write_snapshot = (
                     prior_last_observed is None or res.snapshot.observed_at >= prior_last_observed
                 )
+                is_strictly_newer_observation = (
+                    prior_last_observed is None or res.snapshot.observed_at > prior_last_observed
+                ) and (pool.last_failure_at is None or fetch_started_at > pool.last_failure_at)
 
                 if is_new:
                     new_pools_registered += 1
@@ -266,14 +278,16 @@ async def run_pool_discovery_job(
                             apply_probation_entry(
                                 pool,
                                 now_utc=fetch_started_at,
-                                observed_at=res.snapshot.observed_at if should_write_snapshot else None,
+                                observed_at=res.snapshot.observed_at if is_strictly_newer_observation else None,
                                 policy=policy,
                             )
                             active_probation_count += 1
                             entered_probation += 1
                         else:
                             probation_capacity_full += 1
-                    elif pool.monitoring_status == "probation" and should_write_snapshot:
+                    elif pool.monitoring_status == "probation" and is_strictly_newer_observation:
+                        # Preserve existing probation_started_at / probation_expires_at; only
+                        # accumulate observations & evaluate promotion on strictly newer data.
                         outcome_label = evaluate_pool_after_successful_observation(
                             pool,
                             observed_at=res.snapshot.observed_at,
@@ -287,30 +301,32 @@ async def run_pool_discovery_job(
                         )
                         if outcome_label in ("promoted_to_eligible", "probation_expired"):
                             active_probation_count = max(0, active_probation_count - 1)
-                    elif pool.monitoring_status == "inactive" and struct_ok and should_write_snapshot:
-                        meets_reactivation, _, _ = evaluate_eligibility_metrics(
+                    elif (
+                        pool.monitoring_status == "inactive"
+                        and struct_ok
+                        and is_strictly_newer_observation
+                        and active_probation_count < policy.max_probation_pools
+                    ):
+                        # Reactivation requires an explicit, strictly newer qualifying observation.
+                        if reactivate_inactive_pool(
+                            pool,
+                            observed_at=res.snapshot.observed_at,
+                            attempted_at=fetch_started_at,
                             base_price_usd=res.snapshot.pool_base_price_usd,
                             liquidity_usd=res.snapshot.pool_liquidity_usd,
                             volume_24h_usd=res.snapshot.pool_volume_24h_usd,
                             buys_24h=res.snapshot.buys_24h,
                             sells_24h=res.snapshot.sells_24h,
                             policy=policy,
-                        )
-                        if meets_reactivation and active_probation_count < policy.max_probation_pools:
-                            apply_probation_entry(
-                                pool,
-                                now_utc=fetch_started_at,
-                                observed_at=res.snapshot.observed_at,
-                                policy=policy,
-                            )
+                        ):
                             active_probation_count += 1
                             entered_probation += 1
                             reactivated_from_inactive += 1
                     elif (
                         pool.monitoring_status in ("eligible", "monitored")
-                        and should_write_snapshot
+                        and is_strictly_newer_observation
                     ):
-                        # Preserve authoritative status; only advance observation & clear failure state.
+                        # Preserve authoritative status; advance observation only on strictly newer data.
                         evaluate_pool_after_successful_observation(
                             pool,
                             observed_at=res.snapshot.observed_at,
@@ -322,6 +338,7 @@ async def run_pool_discovery_job(
                             sells_24h=res.snapshot.sells_24h,
                             policy=policy,
                         )
+                    # Note: `excluded` pools are never silently un-excluded or reset by rediscovery.
 
                 if should_write_snapshot:
                     await upsert_pool_snapshot(
