@@ -87,6 +87,17 @@ class DatabaseSettings(BaseSettings):
     pool_monitor_freshness_sla_minutes: int = Field(default=60, ge=5, le=1440)
     pool_monitor_freshness_tolerance_multiplier: float = Field(default=2.0, ge=1.0, le=5.0)
 
+    # --- V2.3 Hierarchical Public Reporting & Cost Controls ---
+    v2_public_reports_enabled: bool = True
+    v2_daily_brief_cutoff_hour_utc: int = Field(default=0, ge=0, le=23)
+    v2_weekly_review_weekday: int = Field(default=0, ge=0, le=6)
+    v2_weekly_review_hour_utc: int = Field(default=8, ge=0, le=23)
+    v2_public_reports_max_per_cycle: int = Field(default=3, ge=1, le=20)
+    v2_public_reports_max_per_day: int = Field(default=16, ge=1, le=100)
+    v2_price_movement_min_significance_score: Decimal = Field(
+        default=Decimal("70"), ge=Decimal("0"), le=Decimal("100")
+    )
+
     @property
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key and self.gemini_api_key.get_secret_value().strip())

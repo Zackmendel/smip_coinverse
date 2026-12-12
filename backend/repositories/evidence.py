@@ -18,7 +18,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.intelligence import ALLOWED_EVIDENCE_TYPES, IntelligenceEvent, ReportEvidence
+from backend.models.intelligence import ALLOWED_EVIDENCE_TYPES, AiReport, IntelligenceEvent, ReportEvidence
 from backend.models.onchain import NewsItem, OhlcvCandle, PoolTrade, TokenHolderSnapshot
 from backend.models.provenance import IngestionRun, RawApiResponse
 from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
@@ -48,6 +48,7 @@ EVIDENCE_MODEL_MAP: dict[str, tuple[type[Any], Callable[[str], Any]]] = {
     "token_holder_snapshot": (TokenHolderSnapshot, _parse_int_id),
     "news_item": (NewsItem, _parse_int_id),
     "intelligence_event": (IntelligenceEvent, _parse_uuid_id),
+    "ai_report": (AiReport, _parse_uuid_id),
 }
 
 

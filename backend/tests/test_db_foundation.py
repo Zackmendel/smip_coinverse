@@ -85,6 +85,7 @@ def test_all_17_tables_registered_on_metadata() -> None:
         "report_evidence",
         "report_approvals",
         "report_publications",
+        "report_relations",
         "pipeline_runs",
         "report_trigger_claims",
     }

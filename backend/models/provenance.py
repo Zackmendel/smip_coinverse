@@ -120,11 +120,17 @@ class ReportTriggerClaim(Base):
     __tablename__ = "report_trigger_claims"
     __table_args__ = (
         CheckConstraint(
-            "trigger_type IN ('scheduled_market', 'scheduled_asset', 'critical_event')",
+            "trigger_type IN ("
+            "'scheduled_market', 'scheduled_asset', 'critical_event', "
+            "'daily_brief', 'market_update_6h', 'weekly_review', "
+            "'volume_anomalies', 'liquidity_watch', 'market_movers', "
+            "'emerging_tokens', 'price_movement', 'onchain_activity', "
+            "'token_research'"
+            ")",
             name="trigger_type_valid",
         ),
         CheckConstraint(
-            "scope_type IN ('market', 'asset', 'pool')",
+            "scope_type IN ('ecosystem', 'market', 'asset', 'pool')",
             name="scope_type_valid",
         ),
         CheckConstraint(

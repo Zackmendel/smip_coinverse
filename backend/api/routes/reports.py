@@ -8,9 +8,9 @@ are implemented.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 import uuid
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.deps import get_session, validate_utc_query_datetime
@@ -24,10 +24,17 @@ from backend.api.schemas import (
     ReportEvidenceOut,
     ReportPublicationOut,
     ReportPublishResponse,
+    ReportRelationOut,
     ReportReviewActionResponse,
     ReportReviewFeedbackRequest,
     TelegramPublishRequest,
     TelegramStatusResponse,
+)
+from backend.reporting.taxonomy import (
+    PublicationStatus,
+    ReportScope,
+    ReportType,
+    ReportVisibility,
 )
 from backend.config import DatabaseSettings, get_database_settings
 from backend.models.intelligence import (
@@ -58,6 +65,7 @@ def _build_report_detail(
     evidence: list[ReportEvidence],
     approvals: list[ReportApproval],
     publications: list[ReportPublication] | None = None,
+    relations: list[dict[str, Any]] | None = None,
 ) -> AiReportDetailOut:
     return AiReportDetailOut(
         id=report.id,
@@ -65,26 +73,44 @@ def _build_report_detail(
         asset_id=report.asset_id,
         pool_id=report.pool_id,
         status=report.status,
+        report_type=report.report_type,
+        visibility=report.visibility,
+        publication_status=report.publication_status,
+        validation_status=report.validation_status,
+        slug=report.slug,
+        version=report.version,
+        coverage_start_at=report.coverage_start_at,
+        coverage_end_at=report.coverage_end_at,
+        published_at=report.published_at,
         title=report.title,
         model_name=report.model_name,
         prompt_version=report.prompt_version,
         generated_at=report.generated_at,
         updated_at=report.updated_at,
         report_json=report.report_json,
+        validation_errors_json=list(report.validation_errors_json or []),
         evidence=[ReportEvidenceOut.model_validate(ev) for ev in evidence],
         approvals=[ReportApprovalOut.model_validate(ap) for ap in approvals],
         publications=[ReportPublicationOut.model_validate(pub) for pub in (publications or [])],
+        relations=[ReportRelationOut.model_validate(rel) for rel in (relations or [])],
     )
 
 
 @router.get(
     "",
     response_model=PaginatedResponse[AiReportSummaryOut],
-    summary="List generated AI research reports with scope, status, and generation date filtering",
+    summary="List generated AI research reports with taxonomy, visibility, publication, scope, status, and date filtering",
 )
 async def list_reports_endpoint(
-    scope: Literal["market", "asset", "pool"] | None = Query(default=None),
+    scope: ReportScope | None = Query(default=None),
     status: Literal["draft", "in_review", "approved", "rejected", "published"] | None = Query(default=None),
+    report_type: ReportType | None = Query(default=None),
+    visibility: ReportVisibility | None = Query(default=None),
+    publication_status: PublicationStatus | None = Query(default=None),
+    public_only: bool = Query(
+        default=False,
+        description="If true, returns only validated publicly published reports (visibility='public', publication_status='published', validation_status='passed').",
+    ),
     mint: str | None = Query(default=None, min_length=32, max_length=64),
     pool_address: str | None = Query(default=None, min_length=32, max_length=64),
     start: datetime | None = Query(default=None, description="Inclusive UTC start timestamp for generated_at"),
@@ -116,6 +142,10 @@ async def list_reports_endpoint(
         session,
         scope_type=scope,
         status=status,
+        report_type=report_type,
+        visibility=visibility,
+        publication_status=publication_status,
+        public_only=public_only,
         asset_id=asset_id,
         pool_id=pool_id,
         start=start_utc,
@@ -157,18 +187,23 @@ async def telegram_publishing_status_endpoint(
 @router.get(
     "/{report_id}",
     response_model=AiReportDetailOut,
-    summary="Retrieve an individual AI research report, its immutable evidence, approval history, and publications",
+    summary="Retrieve an individual AI research report by permanent slug or UUID, including evidence, relations, approvals, and publications",
 )
 async def get_report_detail(
-    report_id: uuid.UUID,
+    report_id: str = Path(
+        min_length=1,
+        max_length=160,
+        description="Permanent report slug (e.g. 'daily-brief-2026-12-14') or report UUID.",
+    ),
     session: AsyncSession = Depends(get_session),
 ) -> AiReportDetailOut:
-    found = await reports_repo.get_ai_report_detail(session, report_id)
+    found = await reports_repo.get_ai_report_detail_by_slug_or_id(session, report_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Report not found")
     report, evidence, approvals = found
     publications = await reports_repo.list_report_publications(session, report.id)
-    return _build_report_detail(report, evidence, approvals, publications)
+    relations = await reports_repo.list_report_relations(session, report.id)
+    return _build_report_detail(report, evidence, approvals, publications, relations)
 
 
 @router.post(

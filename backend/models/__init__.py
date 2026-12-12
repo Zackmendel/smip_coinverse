@@ -1,10 +1,16 @@
 from backend.models.intelligence import (
     ALLOWED_EVIDENCE_TYPES,
+    ALLOWED_PUBLICATION_STATUSES,
+    ALLOWED_REPORT_RELATION_TYPES,
+    ALLOWED_REPORT_TYPES,
+    ALLOWED_REPORT_VISIBILITIES,
+    ALLOWED_VALIDATION_STATUSES,
     AiReport,
     IntelligenceEvent,
     ReportApproval,
     ReportEvidence,
     ReportPublication,
+    ReportRelation,
 )
 from backend.models.onchain import (
     NewsItem,
@@ -23,6 +29,11 @@ from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
 
 __all__ = [
     "ALLOWED_EVIDENCE_TYPES",
+    "ALLOWED_PUBLICATION_STATUSES",
+    "ALLOWED_REPORT_RELATION_TYPES",
+    "ALLOWED_REPORT_TYPES",
+    "ALLOWED_REPORT_VISIBILITIES",
+    "ALLOWED_VALIDATION_STATUSES",
     "Asset",
     "Dex",
     "Pool",
@@ -42,4 +53,5 @@ __all__ = [
     "ReportEvidence",
     "ReportApproval",
     "ReportPublication",
+    "ReportRelation",
 ]

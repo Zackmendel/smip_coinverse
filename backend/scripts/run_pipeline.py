@@ -30,7 +30,7 @@ from backend.pipeline.orchestrator import (
     PipelineExecutionResult,
     run_pipeline_once,
 )
-from backend.pipeline.reporting import ReportAutomationPolicy
+from backend.pipeline.reporting import ReportAutomationPolicy, V2HierarchicalReportingPolicy
 from backend.providers.coingecko import CoinGeckoProvider
 from backend.providers.onchain import OnchainProvider
 from backend.providers.solana_rpc import SolanaRPCProvider
@@ -131,6 +131,22 @@ def format_pipeline_summary(result: PipelineExecutionResult) -> list[str]:
             deferred_str = ", ".join(f"{k}={v}" for k, v in rep.deferred_by_reason)
             lines.append(f"    deferred:        {deferred_str}")
 
+    if result.v2_reporting_summary is not None:
+        v2 = result.v2_reporting_summary
+        lines.append(
+            f"  v2_reporting:      discovered={v2.triggers_discovered} "
+            f"published={v2.reports_published} withheld={v2.reports_withheld} "
+            f"attempts={v2.attempts_made} failures={len(v2.failures)}"
+        )
+        if v2.published_slugs:
+            lines.append(f"    published_slugs: {', '.join(v2.published_slugs)}")
+        if v2.skipped_by_reason:
+            skipped_str = ", ".join(f"{k}={v}" for k, v in v2.skipped_by_reason)
+            lines.append(f"    skipped:         {skipped_str}")
+        if v2.deferred_by_reason:
+            deferred_str = ", ".join(f"{k}={v}" for k, v in v2.deferred_by_reason)
+            lines.append(f"    deferred:        {deferred_str}")
+
     if result.error_summary:
         lines.append(f"  error_summary:     {result.error_summary}")
 
@@ -204,9 +220,15 @@ async def _run_cli(args: argparse.Namespace) -> int:
     onchain = OnchainProvider(settings)
     solana = SolanaRPCProvider(settings)
     policy = ReportAutomationPolicy.from_settings(settings)
+    v2_policy = (
+        V2HierarchicalReportingPolicy.from_settings(settings)
+        if settings.v2_public_reports_enabled
+        else None
+    )
+    reporting_enabled = (v2_policy is not None and v2_policy.enabled) or policy.enabled
     gemini = (
         GeminiReportClient(settings)
-        if policy.enabled and settings.gemini_configured
+        if reporting_enabled and settings.gemini_configured
         else None
     )
 
@@ -225,6 +247,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
             pipeline_name=args.pipeline_name,
             gemini_client=gemini,
             report_policy=policy,
+            v2_report_policy=v2_policy,
         )
     except (OSError, SQLAlchemyError) as exc:
         print(

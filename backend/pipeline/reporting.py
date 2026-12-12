@@ -15,9 +15,10 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Literal
 import uuid
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.config import DatabaseSettings
@@ -27,14 +28,34 @@ from backend.ingestion.watchlist import WatchlistConfig
 from backend.models.intelligence import AiReport, IntelligenceEvent
 from backend.models.provenance import ReportTriggerClaim
 from backend.models.registry import Asset, Pool
-from backend.reporting.evidence_selector import select_evidence_package
+from backend.reporting.evidence_selector import select_evidence_package, select_v2_evidence_package
 from backend.reporting.schemas import EvidencePackage, GeminiUsageMetadata, ReportScope
 from backend.reporting.service import generate_and_persist_report
+from backend.reporting.taxonomy import (
+    ReportType,
+    ReportVisibility,
+    build_v2_trigger_key,
+    compute_reporting_window,
+)
 
 # Stable 64-bit PostgreSQL transaction advisory lock key for atomic report-claim checks.
 REPORT_CLAIM_LOCK_KEY: int = 0x534D4950_00050002
 
-TriggerType = Literal["scheduled_market", "scheduled_asset", "critical_event"]
+TriggerType = Literal[
+    "scheduled_market",
+    "scheduled_asset",
+    "critical_event",
+    "daily_brief",
+    "market_update_6h",
+    "weekly_review",
+    "volume_anomalies",
+    "liquidity_watch",
+    "market_movers",
+    "emerging_tokens",
+    "price_movement",
+    "onchain_activity",
+    "token_research",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +92,11 @@ class ReportTriggerCandidate:
     mint_address: str | None = None
     pool_address: str | None = None
     event_id: uuid.UUID | None = None
+    report_type: ReportType = "legacy_v1"
+    visibility: ReportVisibility = "internal"
+    coverage_start_at: datetime | None = None
+    coverage_end_at: datetime | None = None
+    slug_subject: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +116,9 @@ class AutomatedReportingSummary:
     deferred_by_reason: tuple[tuple[str, int], ...] = ()
     failures: tuple[str, ...] = ()
     llm_usage: tuple[dict[str, Any], ...] = ()
+    reports_published: int = 0
+    reports_withheld: int = 0
+    published_slugs: tuple[str, ...] = ()
 
 
 def build_scheduled_triggers(
@@ -261,14 +290,14 @@ async def _check_claim_eligibility_locked(
     if daily_attempts >= policy.max_per_day:
         return ClaimDecision("deferred", "daily_limit_reached"), existing_claim
 
-    # Event cooldown (applies ONLY to critical_event triggers; never blocks scheduled reports)
-    if candidate.trigger_type == "critical_event" and policy.event_cooldown_hours > 0:
+    # Event cooldown (applies ONLY to event-driven triggers; never blocks scheduled reports)
+    if candidate.trigger_type in ("critical_event", "price_movement") and policy.event_cooldown_hours > 0:
         cooldown_cutoff = now_utc - timedelta(hours=policy.event_cooldown_hours)
         recent_event_claim = (
             await session.execute(
                 select(ReportTriggerClaim.id)
                 .where(
-                    ReportTriggerClaim.trigger_type == "critical_event",
+                    ReportTriggerClaim.trigger_type == candidate.trigger_type,
                     ReportTriggerClaim.scope_identifier == candidate.scope_identifier,
                     ReportTriggerClaim.status.in_(("claimed", "completed")),
                     ReportTriggerClaim.last_attempt_at >= cooldown_cutoff,
@@ -545,4 +574,421 @@ async def run_automated_report_stage(
         deferred_by_reason=tuple(sorted(deferred_counts.items())),
         failures=tuple(failures),
         llm_usage=tuple(llm_usage_records),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class V2HierarchicalReportingPolicy:
+    """Configurable V2.3 public editorial scheduling, budget, and event-trigger policy."""
+
+    enabled: bool = True
+    max_per_cycle: int = 3
+    max_per_day: int = 16
+    event_cooldown_hours: int = 4
+    max_attempts: int = 2
+    retry_backoff_minutes: int = 60
+    min_evidence_items: int = 2
+    daily_brief_cutoff_hour_utc: int = 0
+    weekly_review_weekday: int = 0
+    weekly_review_hour_utc: int = 8
+    price_movement_min_significance_score: Decimal = Decimal("70")
+
+    def to_automation_policy(self) -> ReportAutomationPolicy:
+        return ReportAutomationPolicy(
+            enabled=self.enabled,
+            max_per_cycle=self.max_per_cycle,
+            max_per_day=self.max_per_day,
+            event_cooldown_hours=self.event_cooldown_hours,
+            max_attempts=self.max_attempts,
+            retry_backoff_minutes=self.retry_backoff_minutes,
+            min_evidence_items=self.min_evidence_items,
+        )
+
+    @classmethod
+    def from_settings(cls, settings: DatabaseSettings) -> "V2HierarchicalReportingPolicy":
+        return cls(
+            enabled=settings.v2_public_reports_enabled,
+            max_per_cycle=settings.v2_public_reports_max_per_cycle,
+            max_per_day=settings.v2_public_reports_max_per_day,
+            event_cooldown_hours=settings.auto_reports_event_cooldown_hours,
+            max_attempts=settings.auto_reports_max_attempts,
+            retry_backoff_minutes=settings.auto_reports_retry_backoff_minutes,
+            min_evidence_items=settings.auto_reports_min_evidence_items,
+            daily_brief_cutoff_hour_utc=settings.v2_daily_brief_cutoff_hour_utc,
+            weekly_review_weekday=settings.v2_weekly_review_weekday,
+            weekly_review_hour_utc=settings.v2_weekly_review_hour_utc,
+            price_movement_min_significance_score=settings.v2_price_movement_min_significance_score,
+        )
+
+
+def build_v2_scheduled_triggers(
+    *,
+    now: datetime,
+    daily_cutoff_hour_utc: int = 0,
+    weekly_review_weekday: int = 0,
+    weekly_review_hour_utc: int = 8,
+    report_types: Sequence[ReportType] | None = None,
+) -> list[ReportTriggerCandidate]:
+    """Build deterministic V2 periodic triggers ordered secondary-before-primary.
+
+    Secondary reports run before primary synthesis reports (Daily Brief, Market Update 6h,
+    Weekly Review) so primary reports can synthesise newly published mini reports in the same slot.
+    """
+    now_utc = require_utc_datetime(now, field_name="now")
+    ordered_types: tuple[ReportType, ...] = tuple(report_types) if report_types is not None else (
+        # Secondary periodic reports first
+        "volume_anomalies",
+        "liquidity_watch",
+        "market_movers",
+        "emerging_tokens",
+        # Primary synthesis reports after secondary
+        "market_update_6h",
+        "daily_brief",
+        "weekly_review",
+    )
+
+    candidates: list[ReportTriggerCandidate] = []
+    for rtype in ordered_types:
+        win_start, win_end = compute_reporting_window(
+            rtype,
+            now=now_utc,
+            daily_cutoff_hour_utc=daily_cutoff_hour_utc,
+            weekly_review_weekday=weekly_review_weekday,
+            weekly_review_hour_utc=weekly_review_hour_utc,
+        )
+        tkey = build_v2_trigger_key(rtype, coverage_end_at=win_end)
+        candidates.append(
+            ReportTriggerCandidate(
+                trigger_key=tkey,
+                trigger_type=rtype,  # type: ignore[arg-type]
+                scope="ecosystem",
+                scope_identifier=f"ecosystem:{rtype}",
+                report_type=rtype,
+                visibility="public",
+                coverage_start_at=win_start,
+                coverage_end_at=win_end,
+            )
+        )
+    return candidates
+
+
+_PRICE_MOVEMENT_EVENT_TYPES: tuple[str, ...] = (
+    "aggregated_price_movement",
+    "price_dislocation",
+    "cross_pool_price_divergence",
+    "token_aggregate_move",
+)
+
+
+async def build_v2_event_triggers(
+    session: AsyncSession,
+    *,
+    created_event_ids: Sequence[uuid.UUID],
+    min_significance_score: Decimal = Decimal("70"),
+) -> list[ReportTriggerCandidate]:
+    """Build V2 `price_movement` triggers for newly created high-significance price events."""
+    if not created_event_ids:
+        return []
+
+    events = list(
+        (
+            await session.execute(
+                select(IntelligenceEvent)
+                .where(
+                    IntelligenceEvent.id.in_(list(created_event_ids)),
+                    IntelligenceEvent.event_type.in_(list(_PRICE_MOVEMENT_EVENT_TYPES)),
+                    or_(
+                        IntelligenceEvent.significance_tier == "report_worthy",
+                        IntelligenceEvent.severity == "critical",
+                        IntelligenceEvent.significance_score >= min_significance_score,
+                    ),
+                )
+                .order_by(
+                    IntelligenceEvent.significance_score.desc().nulls_last(),
+                    IntelligenceEvent.detected_at.asc(),
+                    IntelligenceEvent.id.asc(),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not events:
+        return []
+
+    asset_ids = {ev.asset_id for ev in events if ev.asset_id is not None}
+    pool_ids = {ev.pool_id for ev in events if ev.pool_id is not None}
+
+    assets_by_id: dict[uuid.UUID, Asset] = {}
+    if asset_ids:
+        rows = (await session.execute(select(Asset).where(Asset.id.in_(asset_ids)))).scalars().all()
+        assets_by_id = {a.id: a for a in rows}
+
+    pools_by_id: dict[uuid.UUID, Pool] = {}
+    if pool_ids:
+        rows = (await session.execute(select(Pool).where(Pool.id.in_(pool_ids)))).scalars().all()
+        pools_by_id = {p.id: p for p in rows}
+
+    triggers: list[ReportTriggerCandidate] = []
+    for ev in events:
+        win_start, win_end = compute_reporting_window("price_movement", now=ev.detected_at, event_time=ev.detected_at)
+        tkey = build_v2_trigger_key("price_movement", coverage_end_at=win_end, event_id=ev.id)
+        if ev.asset_id is not None and ev.asset_id in assets_by_id:
+            asset = assets_by_id[ev.asset_id]
+            triggers.append(
+                ReportTriggerCandidate(
+                    trigger_key=tkey,
+                    trigger_type="price_movement",
+                    scope="asset",
+                    scope_identifier=f"asset:{asset.mint_address}",
+                    mint_address=asset.mint_address,
+                    event_id=ev.id,
+                    report_type="price_movement",
+                    visibility="public",
+                    coverage_start_at=win_start,
+                    coverage_end_at=win_end,
+                    slug_subject=asset.symbol or asset.mint_address[:8],
+                )
+            )
+        elif ev.pool_id is not None and ev.pool_id in pools_by_id:
+            pool = pools_by_id[ev.pool_id]
+            triggers.append(
+                ReportTriggerCandidate(
+                    trigger_key=tkey,
+                    trigger_type="price_movement",
+                    scope="pool",
+                    scope_identifier=f"pool:{pool.pool_address}",
+                    pool_address=pool.pool_address,
+                    event_id=ev.id,
+                    report_type="price_movement",
+                    visibility="public",
+                    coverage_start_at=win_start,
+                    coverage_end_at=win_end,
+                    slug_subject=pool.name or pool.pool_address[:8],
+                )
+            )
+    return triggers
+
+
+async def run_v2_hierarchical_report_stage(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    gemini_client: Any,
+    created_event_ids: Sequence[uuid.UUID] = (),
+    pipeline_run_id: uuid.UUID | None = None,
+    policy: V2HierarchicalReportingPolicy | None = None,
+    report_types: Sequence[ReportType] | None = None,
+    now_fn: Callable[[], datetime] | None = None,
+) -> AutomatedReportingSummary:
+    """Execute V2.3 hierarchical public editorial reporting (secondary -> primary synthesis).
+
+    Strict guarantees:
+    - Validated public reports auto-publish (`visibility='public'`, `publication_status='published'`,
+      `validation_status='passed'`, permanent `slug`, `published_at`) without entering `/review`.
+    - Failed validation withholds the report (`publication_status='withheld'`,
+      `validation_status='failed'`) and never exposes it publicly.
+    - Zero references to Telegram publishing or human `report_approvals`.
+    - Per-report failures are isolated and never block independent reports in the same cycle.
+    """
+    cfg = policy or V2HierarchicalReportingPolicy()
+    if not cfg.enabled:
+        return AutomatedReportingSummary(
+            skipped_by_reason=(("automation_disabled", 1),),
+        )
+
+    claim_policy = cfg.to_automation_policy()
+    clock = now_fn or (lambda: datetime.now(timezone.utc))
+    now_utc = require_utc_datetime(clock(), field_name="now")
+
+    async with session_factory() as session:
+        event_triggers = await build_v2_event_triggers(
+            session,
+            created_event_ids=created_event_ids,
+            min_significance_score=cfg.price_movement_min_significance_score,
+        )
+    scheduled_triggers = build_v2_scheduled_triggers(
+        now=now_utc,
+        daily_cutoff_hour_utc=cfg.daily_brief_cutoff_hour_utc,
+        weekly_review_weekday=cfg.weekly_review_weekday,
+        weekly_review_hour_utc=cfg.weekly_review_hour_utc,
+        report_types=report_types,
+    )
+    candidates = [*event_triggers, *scheduled_triggers]
+
+    skipped_counts: Counter[str] = Counter()
+    deferred_counts: Counter[str] = Counter()
+    generated_ids: list[uuid.UUID] = []
+    published_slugs: list[str] = []
+    reports_published = 0
+    reports_withheld = 0
+    failures: list[str] = []
+    llm_usage_records: list[dict[str, Any]] = []
+    attempts_made = 0
+
+    for candidate in candidates:
+        async with session_factory() as session:
+            blocked, _ = await _check_claim_eligibility_locked(
+                session, candidate, policy=claim_policy, now_utc=now_utc
+            )
+        if blocked is not None:
+            if blocked.outcome == "skipped":
+                skipped_counts[blocked.reason] += 1
+            else:
+                deferred_counts[blocked.reason] += 1
+            continue
+
+        if attempts_made >= cfg.max_per_cycle:
+            deferred_counts["per_cycle_limit_reached"] += 1
+            continue
+
+        try:
+            async with session_factory() as session:
+                package = await select_v2_evidence_package(
+                    session,
+                    report_type=candidate.report_type,
+                    scope=candidate.scope,
+                    mint_address=candidate.mint_address,
+                    pool_address=candidate.pool_address,
+                    event_id=candidate.event_id,
+                    coverage_start_at=candidate.coverage_start_at,
+                    coverage_end_at=candidate.coverage_end_at,
+                    as_of=now_utc,
+                )
+        except LookupError:
+            skipped_counts["unresolved_scope"] += 1
+            continue
+
+        ev_ok, ev_reason = evaluate_evidence_for_automation(
+            package, min_evidence_items=cfg.min_evidence_items
+        )
+        if not ev_ok:
+            skipped_counts[ev_reason] += 1
+            continue
+
+        async with session_factory() as session:
+            decision = await claim_report_trigger(
+                session,
+                candidate,
+                pipeline_run_id=pipeline_run_id,
+                policy=claim_policy,
+                now_utc=now_utc,
+            )
+            await session.commit()
+
+        if decision.outcome == "skipped":
+            skipped_counts[decision.reason] += 1
+            continue
+        if decision.outcome == "deferred":
+            deferred_counts[decision.reason] += 1
+            continue
+        assert decision.claim_id is not None
+
+        attempts_made += 1
+        try:
+            result = await generate_and_persist_report(
+                session_factory,
+                scope=candidate.scope,
+                gemini_client=gemini_client,
+                mint_address=candidate.mint_address,
+                pool_address=candidate.pool_address,
+                as_of=now_utc,
+                trigger_key=candidate.trigger_key,
+                preselected_package=package,
+                report_type=candidate.report_type,
+                visibility="public",
+                coverage_start_at=candidate.coverage_start_at,
+                coverage_end_at=candidate.coverage_end_at,
+                event_id=candidate.event_id,
+                persist_withheld_on_validation_failure=True,
+                slug_subject=candidate.slug_subject,
+            )
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            await finalize_report_claim(
+                session_factory,
+                claim_id=decision.claim_id,
+                status="failed",
+                now_utc=clock(),
+                error_message="Interrupted during V2 public report generation.",
+                next_retry_after=clock(),
+            )
+            raise
+        except Exception as exc:
+            failed_usage = getattr(gemini_client, "last_usage_metadata", None)
+            if isinstance(failed_usage, GeminiUsageMetadata):
+                llm_usage_records.append(
+                    {
+                        "trigger_key": candidate.trigger_key,
+                        "report_type": candidate.report_type,
+                        "report_id": None,
+                        "outcome": "failed",
+                        **failed_usage.to_dict(),
+                    }
+                )
+            err_msg = sanitize_text(f"{candidate.trigger_key}: {type(exc).__name__}: {exc}")
+            failures.append(err_msg)
+            finish_now = clock()
+            await finalize_report_claim(
+                session_factory,
+                claim_id=decision.claim_id,
+                status="failed",
+                now_utc=finish_now,
+                error_message=err_msg,
+                next_retry_after=finish_now + timedelta(minutes=cfg.retry_backoff_minutes),
+            )
+            continue
+
+        if result.usage_metadata is not None:
+            llm_usage_records.append(
+                {
+                    "trigger_key": candidate.trigger_key,
+                    "report_type": candidate.report_type,
+                    "report_id": str(result.report_id),
+                    "slug": result.slug,
+                    "outcome": result.publication_status,
+                    **result.usage_metadata.to_dict(),
+                }
+            )
+
+        if result.publication_status == "withheld":
+            reports_withheld += 1
+            err_msg = sanitize_text(
+                f"{candidate.trigger_key}: validation_failed: {'; '.join(result.validation_errors)}"
+            )
+            failures.append(err_msg)
+            finish_now = clock()
+            await finalize_report_claim(
+                session_factory,
+                claim_id=decision.claim_id,
+                status="failed",
+                now_utc=finish_now,
+                report_id=result.report_id,
+                error_message=err_msg,
+                next_retry_after=finish_now + timedelta(minutes=cfg.retry_backoff_minutes),
+            )
+            continue
+
+        reports_published += 1
+        if result.slug:
+            published_slugs.append(result.slug)
+        await finalize_report_claim(
+            session_factory,
+            claim_id=decision.claim_id,
+            status="completed",
+            now_utc=clock(),
+            report_id=result.report_id,
+        )
+        generated_ids.append(result.report_id)
+
+    return AutomatedReportingSummary(
+        triggers_discovered=len(candidates),
+        reports_generated=len(generated_ids),
+        attempts_made=attempts_made,
+        generated_report_ids=tuple(generated_ids),
+        skipped_by_reason=tuple(sorted(skipped_counts.items())),
+        deferred_by_reason=tuple(sorted(deferred_counts.items())),
+        failures=tuple(failures),
+        llm_usage=tuple(llm_usage_records),
+        reports_published=reports_published,
+        reports_withheld=reports_withheld,
+        published_slugs=tuple(published_slugs),
     )

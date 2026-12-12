@@ -251,11 +251,37 @@ class AiReportSummaryOut(BaseModel):
     asset_id: uuid.UUID | None = None
     pool_id: uuid.UUID | None = None
     status: str
+    report_type: str = "legacy_v1"
+    visibility: str = "internal"
+    publication_status: str = "unpublished"
+    validation_status: str = "legacy_unverified"
+    slug: str | None = None
+    version: int = 1
+    coverage_start_at: datetime | None = None
+    coverage_end_at: datetime | None = None
+    published_at: datetime | None = None
     title: str
     model_name: str
     prompt_version: str | None = None
     generated_at: datetime
     updated_at: datetime
+
+
+class ReportRelationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    report_id: uuid.UUID
+    relation_type: str
+    related_report_id: uuid.UUID | None = None
+    related_report_slug: str | None = None
+    related_report_title: str | None = None
+    related_report_type: str | None = None
+    intelligence_event_id: uuid.UUID | None = None
+    asset_id: uuid.UUID | None = None
+    pool_id: uuid.UUID | None = None
+    news_item_id: int | None = None
+    created_at: datetime
 
 
 class ReportApprovalOut(BaseModel):
@@ -294,9 +320,11 @@ class ReportPublicationOut(BaseModel):
 
 class AiReportDetailOut(AiReportSummaryOut):
     report_json: dict[str, Any]
+    validation_errors_json: list[Any] = Field(default_factory=list)
     evidence: list[ReportEvidenceOut]
     approvals: list[ReportApprovalOut] = Field(default_factory=list)
     publications: list[ReportPublicationOut] = Field(default_factory=list)
+    relations: list[ReportRelationOut] = Field(default_factory=list)
 
 
 class TelegramStatusResponse(BaseModel):

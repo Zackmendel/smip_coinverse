@@ -20,6 +20,7 @@ from backend.reporting.schemas import (
     GeneratedReportContent,
     ReportGenerationError,
 )
+from backend.reporting.taxonomy import V2_PROMPT_VERSION, get_report_template
 
 PROMPT_VERSION = "smip-report-v1.2"
 
@@ -84,7 +85,7 @@ GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
     "properties": {
         "title": {"type": "STRING"},
-        "scope": {"type": "STRING", "enum": ["market", "asset", "pool"]},
+        "scope": {"type": "STRING", "enum": ["ecosystem", "market", "asset", "pool"]},
         "report_freshness": {"type": "STRING", "enum": ["current", "historical_stale"]},
         "generated_at": {"type": "STRING"},
         "as_of": {"type": "STRING"},
@@ -200,6 +201,14 @@ class GeminiReportClient:
         prompt_payload = package.to_prompt_payload()
         prompt_payload["requested_generated_at_utc"] = datetime.now(timezone.utc).isoformat()
 
+        template = get_report_template(package.report_type)
+        editorial_directive = ""
+        if package.report_type != "legacy_v1" and template.editorial_focus:
+            editorial_directive = (
+                f"REPORT TYPE: {package.report_type} ({template.tier} tier)\n"
+                f"EDITORIAL FOCUS: {template.editorial_focus}\n\n"
+            )
+
         body = {
             "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
             "contents": [
@@ -208,6 +217,7 @@ class GeminiReportClient:
                     "parts": [
                         {
                             "text": (
+                                f"{editorial_directive}"
                                 "Generate a structured SMIP research report strictly grounded in this "
                                 "evidence package JSON:\n\n"
                                 + json.dumps(prompt_payload, indent=2)

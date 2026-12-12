@@ -1,4 +1,7 @@
-from backend.reporting.evidence_selector import select_evidence_package
+from backend.reporting.evidence_selector import (
+    select_evidence_package,
+    select_v2_evidence_package,
+)
 from backend.reporting.gemini_client import (
     PROMPT_VERSION,
     GeminiReportClient,
@@ -15,6 +18,7 @@ from backend.reporting.schemas import (
     ReportFreshness,
     ReportGenerationError,
     ReportObservation,
+    ReportRelationCandidate,
     ReportScope,
     ReportValidationError,
     extract_statement_numbers,
@@ -22,6 +26,24 @@ from backend.reporting.schemas import (
     validate_report_against_evidence,
 )
 from backend.reporting.service import PersistedReportResult, generate_and_persist_report
+from backend.reporting.taxonomy import (
+    PRIMARY_REPORT_TYPES,
+    REPORT_TEMPLATES,
+    SECONDARY_REPORT_TYPES,
+    V2_PROMPT_VERSION,
+    V2_PUBLIC_REPORT_TYPES,
+    PublicationStatus,
+    ReportRelationType,
+    ReportTemplateSpec,
+    ReportTier,
+    ReportType,
+    ReportVisibility,
+    ValidationStatus,
+    build_report_slug,
+    build_v2_trigger_key,
+    compute_reporting_window,
+    get_report_template,
+)
 
 __all__ = [
     "PROMPT_VERSION",
@@ -38,6 +60,24 @@ __all__ = [
     "ReportValidationError",
     "validate_report_against_evidence",
     "select_evidence_package",
+    "select_v2_evidence_package",
     "PersistedReportResult",
     "generate_and_persist_report",
+    "PRIMARY_REPORT_TYPES",
+    "SECONDARY_REPORT_TYPES",
+    "V2_PUBLIC_REPORT_TYPES",
+    "V2_PROMPT_VERSION",
+    "REPORT_TEMPLATES",
+    "ReportTemplateSpec",
+    "ReportType",
+    "ReportTier",
+    "ReportVisibility",
+    "PublicationStatus",
+    "ValidationStatus",
+    "ReportRelationType",
+    "ReportRelationCandidate",
+    "build_report_slug",
+    "build_v2_trigger_key",
+    "compute_reporting_window",
+    "get_report_template",
 ]

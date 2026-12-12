@@ -26,6 +26,8 @@ from backend.models.intelligence import (
     ReportPublication,
 )
 from backend.models.provenance import PipelineRun, ReportTriggerClaim
+from backend.models.registry import Asset, Pool
+from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
 from backend.pipeline import (
     ReportAutomationPolicy,
     ReportTriggerCandidate,
@@ -236,13 +238,46 @@ async def test_pg_automated_reporting_triggers_idempotency_cooldown_retries_and_
                 join_transaction_mode="create_savepoint",
             )
 
-            # Determine a fresh `as_of` matching the persisted snapshots' latest timestamp
-            from backend.reporting.evidence_selector import select_evidence_package
+            # Seed isolated fresh snapshots at deterministic future date T_DAY inside the
+            # rolled-back savepoint so trigger keys (scheduled:*:2030-06-15) and daily limits
+            # never collide with real live-database pipeline records for today.
+            fresh_now = T_DAY
 
             async with scoped_factory() as session:
-                base_pkg = await select_evidence_package(session, scope="market")
-                assert base_pkg.latest_evidence_at is not None
-                fresh_now = base_pkg.latest_evidence_at
+                sol_asset = (
+                    await session.execute(select(Asset).where(Asset.mint_address == SOL_MINT).limit(1))
+                ).scalar_one_or_none()
+                assert sol_asset is not None, "Watchlist SOL asset must exist in PostgreSQL"
+                sol_pool = (
+                    await session.execute(select(Pool).where(Pool.pool_address == SOL_USDC_POOL).limit(1))
+                ).scalar_one_or_none()
+                assert sol_pool is not None, "Watchlist SOL/USDC pool must exist in PostgreSQL"
+
+                session.add(
+                    TokenMarketSnapshot(
+                        asset_id=sol_asset.id,
+                        observed_at=fresh_now,
+                        source="coingecko",
+                        aggregated_price_usd="150.25",
+                        aggregated_market_cap_usd="70000000000",
+                        aggregated_volume_24h_usd="2500000000",
+                        price_change_24h_pct="2.50",
+                    )
+                )
+                session.add(
+                    PoolSnapshot(
+                        pool_id=sol_pool.id,
+                        observed_at=fresh_now,
+                        source="geckoterminal",
+                        pool_base_price_usd="150.30",
+                        pool_quote_price_usd="1.00",
+                        pool_liquidity_usd="12500000.00",
+                        pool_volume_24h_usd="45000000.00",
+                        pool_volume_1h_usd="2000000.00",
+                        buys_24h=1200,
+                        sells_24h=1100,
+                    )
+                )
 
                 # Seed 4 events: 1 historical critical (NOT in created_event_ids),
                 # 1 newly created warning, 1 newly created info, and 2 newly created critical

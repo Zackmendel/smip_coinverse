@@ -9,8 +9,8 @@ import uuid
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.ingestion.timestamps import require_utc_datetime
+from backend.reporting.taxonomy import ReportScope, ReportType
 
-ReportScope = Literal["market", "asset", "pool"]
 ReportFreshness = Literal["current", "historical_stale"]
 NumericUnit = Literal["usd", "percent", "count", "ratio", "tokens"]
 
@@ -42,6 +42,11 @@ EVIDENCE_FIELD_UNITS: dict[str, NumericUnit] = {
     "buy_volume_usd": "usd",
     "sell_volume_usd": "usd",
     "total_volume_usd": "usd",
+    "volume_24h_usd": "usd",
+    "liquidity_usd": "usd",
+    "max_price_usd": "usd",
+    "min_price_usd": "usd",
+    "weighted_price_usd": "usd",
     # Percentage fields
     "price_change_24h_pct": "percent",
     "pct_supply": "percent",
@@ -49,6 +54,9 @@ EVIDENCE_FIELD_UNITS: dict[str, NumericUnit] = {
     "pct_diff": "percent",
     "pct_change": "percent",
     "top_n_pct_supply": "percent",
+    "cross_pool_spread_pct": "percent",
+    "price_change_pct": "percent",
+    "liquidity_change_pct": "percent",
     # Exact count fields
     "buys_24h": "count",
     "sells_24h": "count",
@@ -59,11 +67,19 @@ EVIDENCE_FIELD_UNITS: dict[str, NumericUnit] = {
     "trade_count": "count",
     "baseline_candle_count": "count",
     "baseline_trade_count": "count",
+    "pool_count": "count",
+    "discovered_pools_count": "count",
+    "probation_pools_count": "count",
+    "eligible_pools_count": "count",
+    "monitored_pools_count": "count",
+    "inactive_pools_count": "count",
+    "excluded_pools_count": "count",
     # Ratio fields
     "spike_ratio": "ratio",
     "imbalance": "ratio",
     "log_return_std": "ratio",
     "volume_to_median_ratio": "ratio",
+    "significance_score": "ratio",
     # Token quantity fields
     "amount": "tokens",
     "total_supply": "tokens",
@@ -157,6 +173,24 @@ class EvidenceItem:
 
 
 @dataclass(frozen=True, slots=True)
+class ReportRelationCandidate:
+    """Deterministic typed-FK relation target collected during evidence selection."""
+
+    relation_type: Literal[
+        "synthesises_report",
+        "references_event",
+        "covers_asset",
+        "covers_pool",
+        "references_news",
+    ]
+    related_report_id: uuid.UUID | None = None
+    intelligence_event_id: uuid.UUID | None = None
+    asset_id: uuid.UUID | None = None
+    pool_id: uuid.UUID | None = None
+    news_item_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class EvidencePackage:
     """Deterministic, bounded evidence bundle selected from PostgreSQL."""
 
@@ -170,14 +204,19 @@ class EvidencePackage:
     report_freshness: ReportFreshness = "current"
     latest_evidence_at: datetime | None = None
     earliest_evidence_at: datetime | None = None
+    report_type: ReportType = "legacy_v1"
+    coverage_start_at: datetime | None = None
+    coverage_end_at: datetime | None = None
+    relations: tuple[ReportRelationCandidate, ...] = ()
 
     @property
     def valid_evidence_ids(self) -> frozenset[str]:
         return frozenset(item.evidence_id for item in self.items)
 
     def to_prompt_payload(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "scope": self.scope,
+            "report_type": self.report_type,
             "subject": self.subject_label,
             "report_freshness": self.report_freshness,
             "as_of": self.as_of.isoformat(),
@@ -186,6 +225,12 @@ class EvidencePackage:
             "data_gaps_and_caveats": list(self.data_gaps),
             "evidence_items": [item.to_prompt_dict() for item in self.items],
         }
+        if self.coverage_start_at is not None or self.coverage_end_at is not None:
+            payload["reporting_window"] = {
+                "coverage_start_at": self.coverage_start_at.isoformat() if self.coverage_start_at else None,
+                "coverage_end_at": self.coverage_end_at.isoformat() if self.coverage_end_at else None,
+            }
+        return payload
 
 
 class NumericClaim(BaseModel):
