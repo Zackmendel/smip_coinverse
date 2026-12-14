@@ -726,6 +726,7 @@ async def test_pg_pipeline_orchestration_partial_failure_skip_and_interruption()
             },
             detect_fn=fake_detect,
             status_fn=fresh_status,
+            metrics_fn=None,
             now_fn=lambda: T0,
             lock_key=TEST_LOCK_KEY,
         )
@@ -750,6 +751,7 @@ async def test_pg_pipeline_orchestration_partial_failure_skip_and_interruption()
             },
             detect_fn=fake_detect,
             status_fn=fresh_status,
+            metrics_fn=None,
             now_fn=lambda: T0 + timedelta(minutes=5),
             lock_key=TEST_LOCK_KEY,
         )

@@ -493,3 +493,147 @@ async def test_pg_onchain_activity_persistence_evidence_and_append_only_guards()
             await trans.rollback()
     finally:
         await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_pg_snapshot_tables_are_append_only_for_smip_app() -> None:
+    """Verify smip_app has SELECT/INSERT only and cannot UPDATE or DELETE either V2.5 snapshot table."""
+    engine = await _require_live_engine()
+    session_factory = create_session_factory(engine)
+    base_ts = datetime(2099, 3, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    try:
+        async with engine.connect() as conn:
+            trans = await conn.begin()
+            current_user = (await conn.execute(text("SELECT current_user"))).scalar_one()
+            assert current_user == "smip_app"
+
+            # Verify effective PostgreSQL table privileges for smip_app on both tables.
+            for table_name in ("market_sentiment_snapshots", "onchain_activity_snapshots"):
+                privs = (
+                    await conn.execute(
+                        text(
+                            "SELECT "
+                            "has_table_privilege('smip_app', :tbl, 'SELECT') AS can_select, "
+                            "has_table_privilege('smip_app', :tbl, 'INSERT') AS can_insert, "
+                            "has_table_privilege('smip_app', :tbl, 'UPDATE') AS can_update, "
+                            "has_table_privilege('smip_app', :tbl, 'DELETE') AS can_delete, "
+                            "has_table_privilege('smip_app', :tbl, 'TRUNCATE') AS can_truncate"
+                        ),
+                        {"tbl": table_name},
+                    )
+                ).mappings().one()
+                assert privs["can_select"] is True
+                assert privs["can_insert"] is True
+                assert privs["can_update"] is False
+                assert privs["can_delete"] is False
+                assert privs["can_truncate"] is False
+
+            async with session_factory(bind=conn) as session:
+                # Insert & read both snapshot types via smip_app.
+                sent_snap, sent_created = await persist_market_sentiment_snapshot(
+                    session,
+                    computed_at=base_ts,
+                    window_start=base_ts - timedelta(hours=24),
+                    window_end=base_ts,
+                    methodology_version="smip-sentiment-v1.0-append-only-test",
+                    status="computed",
+                    composite_score=Decimal("58.25"),
+                    classification="moderately_bullish",
+                    pillar_completeness=Decimal("1.00"),
+                    confidence="high",
+                )
+                assert sent_created is True
+                read_sent = await get_latest_market_sentiment_snapshot(
+                    session, methodology_version="smip-sentiment-v1.0-append-only-test"
+                )
+                assert read_sent is not None and read_sent.id == sent_snap.id
+
+                # Duplicate window returns existing immutable row without modifying it.
+                sent_dup, sent_dup_created = await persist_market_sentiment_snapshot(
+                    session,
+                    computed_at=base_ts + timedelta(minutes=1),
+                    window_start=base_ts - timedelta(hours=24),
+                    window_end=base_ts,
+                    methodology_version="smip-sentiment-v1.0-append-only-test",
+                    status="computed",
+                    composite_score=Decimal("12.00"),
+                    classification="bearish",
+                    pillar_completeness=Decimal("0.60"),
+                    confidence="low",
+                )
+                assert sent_dup_created is False
+                assert sent_dup.id == sent_snap.id
+                assert sent_dup.composite_score == Decimal("58.25")
+
+                onchain_snap, onchain_created = await persist_onchain_activity_snapshot(
+                    session,
+                    computed_at=base_ts,
+                    window_start=base_ts - timedelta(hours=1),
+                    window_end=base_ts,
+                    activity_scope="network",
+                    source_provider="solana_rpc_append_only_test",
+                    metrics_json={"total_tps": "3100.00", "sample_count": 5},
+                )
+                assert onchain_created is True
+                read_onchain = await get_latest_onchain_activity_snapshot(
+                    session,
+                    activity_scope="network",
+                    source_provider="solana_rpc_append_only_test",
+                )
+                assert read_onchain is not None and read_onchain.id == onchain_snap.id
+
+                # Duplicate window returns existing immutable row without modifying it.
+                onchain_dup, onchain_dup_created = await persist_onchain_activity_snapshot(
+                    session,
+                    computed_at=base_ts + timedelta(minutes=1),
+                    window_start=base_ts - timedelta(hours=1),
+                    window_end=base_ts,
+                    activity_scope="network",
+                    source_provider="solana_rpc_append_only_test",
+                    metrics_json={"total_tps": "9999.00", "sample_count": 1},
+                )
+                assert onchain_dup_created is False
+                assert onchain_dup.id == onchain_snap.id
+                assert onchain_dup.metrics_json["total_tps"] == "3100.00"
+
+                # 1. UPDATE on market_sentiment_snapshots rejected.
+                with pytest.raises((ProgrammingError, DBAPIError)):
+                    async with session.begin_nested():
+                        await session.execute(
+                            text(
+                                "UPDATE market_sentiment_snapshots SET confidence = 'low' WHERE id = :id"
+                            ),
+                            {"id": sent_snap.id},
+                        )
+
+                # 2. DELETE on market_sentiment_snapshots rejected.
+                with pytest.raises((ProgrammingError, DBAPIError)):
+                    async with session.begin_nested():
+                        await session.execute(
+                            text("DELETE FROM market_sentiment_snapshots WHERE id = :id"),
+                            {"id": sent_snap.id},
+                        )
+
+                # 3. UPDATE on onchain_activity_snapshots rejected.
+                with pytest.raises((ProgrammingError, DBAPIError)):
+                    async with session.begin_nested():
+                        await session.execute(
+                            text(
+                                "UPDATE onchain_activity_snapshots SET is_stale = true WHERE id = :id"
+                            ),
+                            {"id": onchain_snap.id},
+                        )
+
+                # 4. DELETE on onchain_activity_snapshots rejected.
+                with pytest.raises((ProgrammingError, DBAPIError)):
+                    async with session.begin_nested():
+                        await session.execute(
+                            text("DELETE FROM onchain_activity_snapshots WHERE id = :id"),
+                            {"id": onchain_snap.id},
+                        )
+
+            await trans.rollback()
+    finally:
+        await engine.dispose()

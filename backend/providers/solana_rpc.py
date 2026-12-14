@@ -72,3 +72,10 @@ class SolanaRPCProvider:
 
     async def sol_get_multiple_accounts(self, pubkeys_list: list[str]) -> SolanaRPCResponse:
         return await self._call("getMultipleAccounts", [pubkeys_list, {"encoding": "jsonParsed"}])
+
+    async def sol_get_recent_performance_samples(self, limit: int = 5) -> SolanaRPCResponse:
+        bounded_limit = max(1, min(limit, 720))
+        return await self._call("getRecentPerformanceSamples", [bounded_limit])
+
+    async def sol_get_epoch_info(self) -> SolanaRPCResponse:
+        return await self._call("getEpochInfo")

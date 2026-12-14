@@ -27,6 +27,10 @@ from backend.pipeline.locks import (
     acquire_pipeline_lock,
     recover_stale_running_runs,
 )
+from backend.pipeline.metrics import (
+    MetricsStageSummary,
+    run_v2_5_metrics_stage,
+)
 from backend.pipeline.reporting import (
     AutomatedReportingSummary,
     ReportAutomationPolicy,
@@ -48,6 +52,7 @@ DetectionOutcomeStatus = Literal["skipped", "success", "failed"]
 
 DetectCallable = Callable[[async_sessionmaker[AsyncSession]], Awaitable[IntelligenceRunSummary]]
 StatusCallable = Callable[[async_sessionmaker[AsyncSession]], Awaitable[OperationalStatusReport]]
+MetricsCallable = Callable[..., Awaitable[MetricsStageSummary]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +69,7 @@ class PipelineExecutionResult:
     detection_status: DetectionOutcomeStatus = "skipped"
     detection_skip_reason: str | None = None
     detection_summary: IntelligenceRunSummary | None = None
+    metrics_summary: MetricsStageSummary | None = None
     reporting_summary: AutomatedReportingSummary | None = None
     v2_reporting_summary: AutomatedReportingSummary | None = None
     recovered_pipeline_runs: int = 0
@@ -209,6 +215,7 @@ async def run_pipeline_once(
     job_registry: Mapping[str, tuple[str, JobCallable]] | None = None,
     detect_fn: DetectCallable = run_intelligence_detection,
     status_fn: StatusCallable = collect_operational_status,
+    metrics_fn: MetricsCallable | None = run_v2_5_metrics_stage,
     gemini_client: Any = None,
     report_policy: ReportAutomationPolicy | None = None,
     v2_report_policy: V2HierarchicalReportingPolicy | None = None,
@@ -252,6 +259,7 @@ async def run_pipeline_once(
         detection_status: DetectionOutcomeStatus = "skipped"
         detection_skip_reason: str | None = None
         detection_summary: IntelligenceRunSummary | None = None
+        metrics_summary: MetricsStageSummary | None = None
         reporting_summary: AutomatedReportingSummary | None = None
         v2_reporting_summary: AutomatedReportingSummary | None = None
         errors: list[str] = []
@@ -314,6 +322,20 @@ async def run_pipeline_once(
                 except Exception as exc:
                     detection_status = "failed"
                     errors.append(sanitize_text(f"detection: {type(exc).__name__}: {exc}"))
+
+            # 5.5. V2.5 60-minute sentiment and on-chain activity snapshots (isolated from ingestion/detection).
+            if metrics_fn is not None:
+                try:
+                    metrics_summary = await metrics_fn(
+                        session_factory,
+                        as_of=started_at,
+                        rpc_provider=ingestion_ctx.solana,
+                        current_cycle_detection_succeeded=(detection_status == "success"),
+                    )
+                    if metrics_summary.errors:
+                        errors.extend(f"metrics: {e}" for e in metrics_summary.errors)
+                except Exception as exc:
+                    errors.append(sanitize_text(f"metrics: {type(exc).__name__}: {exc}"))
 
             # 6. Automated AI research report generation.
             if gemini_client is not None:
@@ -381,6 +403,24 @@ async def run_pipeline_once(
                 ),
                 "recovered_pipeline_runs": recovered_pipelines,
                 "recovered_ingestion_runs": recovered_ingestions,
+                "v2_5_metrics": (
+                    {
+                        "sentiment_due": metrics_summary.sentiment_due,
+                        "sentiment_created": metrics_summary.sentiment_created,
+                        "sentiment_snapshot_id": metrics_summary.sentiment_snapshot_id,
+                        "sentiment_status": metrics_summary.sentiment_status,
+                        "dex_aggregate_due": metrics_summary.dex_aggregate_due,
+                        "dex_aggregate_created": metrics_summary.dex_aggregate_created,
+                        "dex_aggregate_snapshot_id": metrics_summary.dex_aggregate_snapshot_id,
+                        "network_due": metrics_summary.network_due,
+                        "network_created": metrics_summary.network_created,
+                        "network_snapshot_id": metrics_summary.network_snapshot_id,
+                        "network_skipped_reason": metrics_summary.network_skipped_reason,
+                        "errors_count": len(metrics_summary.errors),
+                    }
+                    if metrics_summary is not None
+                    else None
+                ),
                 "reporting": (
                     {
                         "triggers_discovered": reporting_summary.triggers_discovered,
@@ -440,6 +480,7 @@ async def run_pipeline_once(
                 detection_status=detection_status,
                 detection_skip_reason=detection_skip_reason,
                 detection_summary=detection_summary,
+                metrics_summary=metrics_summary,
                 reporting_summary=reporting_summary,
                 v2_reporting_summary=v2_reporting_summary,
                 recovered_pipeline_runs=recovered_pipelines,

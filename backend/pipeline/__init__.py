@@ -5,6 +5,12 @@ from backend.pipeline.locks import (
     acquire_pipeline_lock,
     recover_stale_running_runs,
 )
+from backend.pipeline.metrics import (
+    METRICS_SNAPSHOT_INTERVAL,
+    MetricsStageSummary,
+    is_snapshot_due,
+    run_v2_5_metrics_stage,
+)
 from backend.pipeline.orchestrator import (
     DEFAULT_PIPELINE_NAME,
     PipelineExecutionResult,
@@ -41,7 +47,11 @@ __all__ = [
     "DEFAULT_PIPELINE_NAME",
     "DEFAULT_PIPELINE_SCHEDULE",
     "JobScheduleRule",
+    "METRICS_SNAPSHOT_INTERVAL",
+    "MetricsStageSummary",
     "PIPELINE_ADVISORY_LOCK_KEY",
+    "is_snapshot_due",
+    "run_v2_5_metrics_stage",
     "PipelineExecutionResult",
     "REPORT_CLAIM_LOCK_KEY",
     "AutomatedReportingSummary",

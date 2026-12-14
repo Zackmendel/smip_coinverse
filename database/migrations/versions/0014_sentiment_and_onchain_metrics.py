@@ -218,12 +218,37 @@ def upgrade() -> None:
         f"evidence_type IN ({V2_5_EVIDENCE_TYPES_SQL})",
     )
 
+    # Enforce defense-in-depth append-only immutability on historical snapshot tables
+    # (matching 0004_append_only_audit_records):
+    # 1. BEFORE UPDATE OR DELETE row-level triggers reusing prevent_append_only_mutation().
+    # 2. Explicit REVOKE of UPDATE/DELETE/TRUNCATE from smip_app (even if default privileges
+    #    granted them at table creation), granting only SELECT, INSERT, and sequence usage.
+    op.execute(
+        """
+        CREATE TRIGGER trg_market_sentiment_snapshots_append_only
+        BEFORE UPDATE OR DELETE ON market_sentiment_snapshots
+        FOR EACH ROW
+        EXECUTE FUNCTION prevent_append_only_mutation();
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_onchain_activity_snapshots_append_only
+        BEFORE UPDATE OR DELETE ON onchain_activity_snapshots
+        FOR EACH ROW
+        EXECUTE FUNCTION prevent_append_only_mutation();
+        """
+    )
+
     op.execute(
         """
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'smip_app') THEN
-                GRANT SELECT, INSERT, UPDATE, DELETE
+                REVOKE UPDATE, DELETE, TRUNCATE
+                    ON TABLE market_sentiment_snapshots, onchain_activity_snapshots
+                    FROM smip_app;
+                GRANT SELECT, INSERT
                     ON TABLE market_sentiment_snapshots, onchain_activity_snapshots
                     TO smip_app;
                 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO smip_app;
@@ -246,6 +271,13 @@ def downgrade() -> None:
         op.f("ck_report_evidence_evidence_type_valid"),
         "report_evidence",
         f"evidence_type IN ({V2_3_EVIDENCE_TYPES_SQL})",
+    )
+
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_onchain_activity_snapshots_append_only ON onchain_activity_snapshots;"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_market_sentiment_snapshots_append_only ON market_sentiment_snapshots;"
     )
 
     op.drop_index(
