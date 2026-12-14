@@ -6,6 +6,16 @@ from backend.pipeline.alerts import (
     match_and_persist_alert_deliveries,
     run_subscriber_alert_matching_stage,
 )
+from backend.pipeline.housekeeping import (
+    DEFAULT_HOUSEKEEPING_BATCH_SIZE,
+    DEFAULT_HOUSEKEEPING_CADENCE,
+    HousekeepingStageSummary,
+    is_housekeeping_due,
+    prune_expired_auth_challenges,
+    prune_expired_auth_sessions,
+    prune_expired_rate_limit_buckets,
+    run_housekeeping_stage,
+)
 from backend.pipeline.locks import (
     PIPELINE_ADVISORY_LOCK_KEY,
     acquire_pipeline_lock,
@@ -58,6 +68,14 @@ from backend.pipeline.schedule import (
 
 __all__ = [
     "AlertMatchingSummary",
+    "DEFAULT_HOUSEKEEPING_BATCH_SIZE",
+    "DEFAULT_HOUSEKEEPING_CADENCE",
+    "HousekeepingStageSummary",
+    "is_housekeeping_due",
+    "prune_expired_auth_challenges",
+    "prune_expired_auth_sessions",
+    "prune_expired_rate_limit_buckets",
+    "run_housekeeping_stage",
     "DEFAULT_PIPELINE_NAME",
     "DEFAULT_PIPELINE_SCHEDULE",
     "JobScheduleRule",

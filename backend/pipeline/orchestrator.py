@@ -26,6 +26,10 @@ from backend.pipeline.alerts import (
     AlertMatchingSummary,
     run_subscriber_alert_matching_stage,
 )
+from backend.pipeline.housekeeping import (
+    HousekeepingStageSummary,
+    run_housekeeping_stage,
+)
 from backend.pipeline.locks import (
     PIPELINE_ADVISORY_LOCK_KEY,
     acquire_pipeline_lock,
@@ -85,6 +89,7 @@ class PipelineExecutionResult:
     reporting_summary: AutomatedReportingSummary | None = None
     v2_reporting_summary: AutomatedReportingSummary | None = None
     subscriber_research_summary: SubscriberResearchStageSummary | None = None
+    housekeeping_summary: HousekeepingStageSummary | None = None
     recovered_pipeline_runs: int = 0
     recovered_ingestion_runs: int = 0
     error_summary: str | None = None
@@ -236,6 +241,7 @@ async def run_pipeline_once(
     subscriber_research_fn: Any = run_subscriber_research_stage,
     subscriber_research_max_per_cycle: int = DEFAULT_MAX_SUBSCRIBER_REQUESTS_PER_CYCLE,
     subscriber_research_lease_minutes: int = DEFAULT_SUBSCRIBER_LEASE_MINUTES,
+    housekeeping_fn: Any = run_housekeeping_stage,
     now_fn: Callable[[], datetime] | None = None,
     lock_key: int = PIPELINE_ADVISORY_LOCK_KEY,
 ) -> PipelineExecutionResult:
@@ -281,6 +287,7 @@ async def run_pipeline_once(
         reporting_summary: AutomatedReportingSummary | None = None
         v2_reporting_summary: AutomatedReportingSummary | None = None
         subscriber_research_summary: SubscriberResearchStageSummary | None = None
+        housekeeping_summary: HousekeepingStageSummary | None = None
         errors: list[str] = []
 
         try:
@@ -435,6 +442,26 @@ async def run_pipeline_once(
                         sanitize_text(f"subscriber_research: {type(exc).__name__}: {exc}")
                     )
 
+            # 6.75. V2.7-C2 bounded 6h auth & rate-limit housekeeping (strictly isolated).
+            if housekeeping_fn is not None:
+                try:
+                    housekeeping_summary = await housekeeping_fn(
+                        session_factory,
+                        as_of=started_at,
+                    )
+                    if housekeeping_summary.errors:
+                        errors.extend(
+                            f"housekeeping: {e}" for e in housekeeping_summary.errors
+                        )
+                except Exception as exc:
+                    err_msg_hk = sanitize_text(f"housekeeping: {type(exc).__name__}: {exc}")
+                    housekeeping_summary = HousekeepingStageSummary(
+                        status="failed",
+                        ran_at=started_at,
+                        errors=(err_msg_hk,),
+                    )
+                    errors.append(err_msg_hk)
+
             total_reporting_failures = (
                 (len(reporting_summary.failures) if reporting_summary else 0)
                 + (len(v2_reporting_summary.failures) if v2_reporting_summary else 0)
@@ -501,6 +528,11 @@ async def run_pipeline_once(
                         "errors_count": len(subscriber_research_summary.errors),
                     }
                     if subscriber_research_summary is not None
+                    else None
+                ),
+                "v2_7_housekeeping": (
+                    housekeeping_summary.to_metadata_dict()
+                    if housekeeping_summary is not None
                     else None
                 ),
                 "v2_5_metrics": (
@@ -585,6 +617,7 @@ async def run_pipeline_once(
                 reporting_summary=reporting_summary,
                 v2_reporting_summary=v2_reporting_summary,
                 subscriber_research_summary=subscriber_research_summary,
+                housekeeping_summary=housekeeping_summary,
                 recovered_pipeline_runs=recovered_pipelines,
                 recovered_ingestion_runs=recovered_ingestions,
                 error_summary=error_summary,

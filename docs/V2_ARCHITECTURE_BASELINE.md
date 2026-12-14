@@ -389,7 +389,7 @@ All V2 implementation phases (`V2.1`–`V2.7`) must verify compliance with SMIP'
    - **Product scope & extensibility:** Public self-registration, email/password accounts, and private-key custody are not part of the current product direction. The V2.4 wallet-authentication foundation is designed to extend cleanly to multi-user/subscriber authorization and per-user resource ownership in **V2.6** without implementing multi-user registration now.
 5. **Remaining Security & Operational Hardening:**
    - **API & authentication rate limiting *(Implemented in V2.7-C1)*:** Distributed PostgreSQL `UNLOGGED` fixed-window rate limiting (`0016_rate_limiting`) is active across `POST /api/v1/auth/challenge`, `POST /api/v1/auth/verify`, authenticated workspace/admin mutations, and public `GET /api/v1/*` endpoints (see Section 13).
-   - **Expired challenge/session/rate-limit row cleanup *(Planned — V2.7-C2)*:** Expired `admin_auth_challenges`, expired/revoked `admin_auth_sessions`, and expired `api_rate_limit_buckets` rows are safely ignored by query predicates, and periodic automated pruning is scheduled for V2.7-C2.
+   - **Expired challenge/session/rate-limit row cleanup *(Implemented in V2.7-C2)*:** Bounded 6-hour housekeeping inside `run_pipeline_once()` prunes expired/consumed challenges (`> 24h`), expired/revoked sessions (`> 7d`), and expired `api_rate_limit_buckets` windows without touching business or append-only tables (see Section 13.2).
 6. **Error Handling & Logging:**
    - Generic error messages returned to API clients; detailed diagnostics logged server-side with `mask_url()` and `sanitize_text()` so secrets/tokens are never logged.
 
@@ -604,7 +604,7 @@ Revises `0014_sentiment_and_onchain` (25-char revision ID `0015_subscriber_works
 
 ## 13. V2.7 — Hardening & Production Readiness
 
-> **Status:** V2.7-C1 Complete (`0016_rate_limiting` PostgreSQL UNLOGGED distributed rate limiting); C2–C4 Planned  
+> **Status:** V2.7-C1 & C2 Complete (`0016_rate_limiting` PostgreSQL UNLOGGED distributed rate limiting & bounded 6h auth/operational housekeeping); C3–C4 Planned  
 > **Depends On:** V2.5 & V2.6 (`0015_subscriber_workspace`)  
 > **Infrastructure Constraint:** PostgreSQL 16 only; zero Redis, Celery, or external rate-limiting infrastructure.
 
@@ -628,3 +628,22 @@ Revises `0014_sentiment_and_onchain` (25-char revision ID `0015_subscriber_works
   - Client IP defaults strictly to `request.client.host`; `X-Forwarded-For` is honored **only** when `SMIP_AUTH_TRUST_PROXY_HEADERS=true`, with strict `ipaddress` validation and safe fallback to `request.client.host` on malformed values.
   - Auth and authenticated mutation endpoints **fail closed** (HTTP `503`) if the PostgreSQL store is unavailable. Public read-only `GET /api/v1/*` uses `SMIP_RATE_LIMIT_PUBLIC_GET_FAILURE_MODE` (`fallback_memory` bounded emergency limiter by default so public reads are never silently unthrottled, or `fail_closed` for HTTP `503`).
   - Throttled responses return HTTP `429 Too Many Requests`, `Retry-After`, `Cache-Control: no-store`, and a generic JSON error body with zero internal bucket keys or counters exposed.
+- **C1 operational clarifications:**
+  - **Public GET exemptions & authenticated GET protections:** The `public_get:ip` middleware bucket intentionally exempts `/health` / `/api/v1/health*` (for liveness/readiness probes) and `/api/v1/{auth,workspace,admin}/*`. Authenticated `GET` endpoints under `/api/v1/workspace/*` and `/api/v1/admin/*` are protected by mandatory server-side PostgreSQL session lookup (`require_authenticated_user` / `require_admin_session`), owner-scoped repository filtering, and `Cache-Control: no-store`.
+  - **Trusted-proxy deployment assumption:** `SMIP_AUTH_TRUST_PROXY_HEADERS=true` must only be enabled when FastAPI is deployed behind a trusted reverse proxy (e.g., Nginx/Caddy/ALB) that strips or overwrites untrusted client-supplied `X-Forwarded-For` and `X-Forwarded-Proto` headers before forwarding.
+  - **Secret rotation & HMAC bucket identity:** Because bucket keys are derived via `HMAC-SHA256(SMIP_AUTH_SESSION_SECRET, ...)`, rotating `SMIP_AUTH_SESSION_SECRET` changes derived bucket identities and resets active in-flight fixed windows; old-key buckets expire naturally after 60 seconds and are pruned by V2.7-C2 housekeeping.
+
+### 13.2 V2.7-C2 Bounded Auth & Operational Housekeeping
+
+- **Scope & retention policies (`backend/pipeline/housekeeping.py`, strictly restricted to 3 operational tables):**
+  - `admin_auth_challenges`: delete rows where `expires_at < NOW() - 24h` OR `(consumed_at IS NOT NULL AND consumed_at < NOW() - 24h)`. Unexpired, unconsumed challenges and challenges within the 24h window are never deleted.
+  - `admin_auth_sessions`: delete rows where `expires_at < NOW() - 7d` OR `(revoked_at IS NOT NULL AND revoked_at < NOW() - 7d)` (preserving a 7-day forensic window; active unexpired sessions are never deleted).
+  - `api_rate_limit_buckets`: delete expired fixed windows where `window_expires_at < NOW()` using `ix_api_rate_limit_buckets_expires`.
+  - **Protected tables (never deleted or mutated):** `users`, `report_evidence`, `report_approvals`, `market_sentiment_snapshots`, `onchain_activity_snapshots`, `user_alert_deliveries`, `user_alert_acknowledgements`. Uses `smip_app`'s existing least-privilege `DELETE` grants from migrations `0013` and `0016` with zero schema or privilege changes.
+- **Bounded execution & 6-hour cadence:**
+  - Runs each table's `DELETE` in its own short committed transaction bounded to `DEFAULT_HOUSEKEEPING_BATCH_SIZE = 1000` rows (`ORDER BY <expiry> ASC LIMIT :batch_size`).
+  - Integrated into `run_pipeline_once()` as Step 6.75 under `PIPELINE_ADVISORY_LOCK_KEY` on a **6-hour cadence** (`DEFAULT_HOUSEKEEPING_CADENCE = 6h`), evaluated from the latest `PipelineRun.metadata_json["v2_7_housekeeping"]` with `status == 'completed'` and `has_more == false`.
+  - If a run is `partial` (`has_more=True`) or `failed`, the next 15-minute pipeline cycle automatically continues draining or retries without waiting 6 hours.
+- **Failure isolation & telemetry:**
+  - Exceptions are caught and isolated from ingestion, detection, reporting, and subscriber research (never flipping an otherwise healthy pipeline run to `failed`).
+  - Persists `status`, `ran_at`, `challenges_deleted`, `sessions_deleted`, `rate_limit_buckets_deleted`, `batch_size`, `has_more`, `duration_ms`, `errors_count`, and `errors` in `PipelineRun.metadata_json["v2_7_housekeeping"]`.

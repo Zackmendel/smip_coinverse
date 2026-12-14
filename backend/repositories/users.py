@@ -9,11 +9,16 @@ from sqlalchemy import desc, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.auth.solana import validate_solana_public_key
 from backend.models.auth import AdminAuthSession
 from backend.models.workspace import ALLOWED_USER_ROLES, User
 
 ModelT = TypeVar("ModelT")
+
+
+def _validate_wallet_address(wallet_address: str) -> bytes:
+    from backend.auth.solana import validate_solana_public_key
+
+    return validate_solana_public_key(wallet_address)
 
 
 class BootstrapAdminProtectionError(ValueError):
@@ -36,7 +41,7 @@ async def reconcile_bootstrap_admin(
 ) -> User:
     """Idempotently provision/reconcile `SMIP_ADMIN_WALLET_ADDRESS` as an active admin user."""
     clean_wallet = admin_wallet_address.strip()
-    validate_solana_public_key(clean_wallet)
+    _validate_wallet_address(clean_wallet)
     now = now_utc or datetime.now(timezone.utc)
 
     stmt = (
@@ -109,7 +114,7 @@ async def create_user(
     display_label: str | None = None,
 ) -> User:
     clean_wallet = wallet_address.strip()
-    validate_solana_public_key(clean_wallet)
+    _validate_wallet_address(clean_wallet)
     if role not in ALLOWED_USER_ROLES:
         raise ValueError(f"Unsupported user role: {role!r}")
 
