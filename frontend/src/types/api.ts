@@ -400,6 +400,7 @@ export interface EditorialReportCard {
   scope_type: ReportScope | string;
   title: string;
   executive_summary: string | null;
+  key_highlights?: string[];
   confidence: string | null;
   report_freshness: string | null;
   limitations: string[];
@@ -491,9 +492,19 @@ export interface EditorialCompactMarketSnapshotData {
   is_exhaustive_coverage: boolean;
 }
 
+export type LeadEditionSelectionMode = "primary" | "secondary_fallback" | "empty";
+
+export interface EditorialLeadEditionData {
+  selection_mode: LeadEditionSelectionMode;
+  lead_edition: EditorialReportCard | null;
+  previous_edition: EditorialReportCard | null;
+  primary_unavailable_note: string | null;
+}
+
 export interface EditorialHomepageResponse {
   as_of: string;
   coverage_note: string;
+  lead_edition: EditorialSectionEnvelope<EditorialLeadEditionData>;
   lead_daily_brief: EditorialSectionEnvelope<EditorialReportCard>;
   latest_research: EditorialSectionEnvelope<EditorialReportCard[]>;
   market_movers: EditorialSectionEnvelope<EditorialMarketMoversData>;

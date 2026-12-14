@@ -33,6 +33,7 @@ from backend.reporting import (
     validate_report_against_evidence,
 )
 from backend.reporting.evidence_selector import _EvidenceBuilder
+from backend.tests.auth_helpers import authenticate_admin_client, build_test_admin_settings
 
 SOL_MINT = "So11111111111111111111111111111111111111112"
 SOL_USDC_POOL = "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2"
@@ -1142,10 +1143,20 @@ async def test_pg_generate_persist_draft_report_with_freshness_and_numeric_claim
                 assert (await session.scalar(select(func.count()).select_from(ReportApproval).where(ReportApproval.report_id == result.report_id))) == 0
                 assert (await session.scalar(select(func.count()).select_from(ReportPublication).where(ReportPublication.report_id == result.report_id))) == 0
 
-            app = create_app(engine=engine)
+            admin_settings, priv_key, wallet_address = build_test_admin_settings()
+            app = create_app(engine=engine, settings=admin_settings)
             app.state.engine = engine
             app.state.session_factory = scoped_factory
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000") as client:
+                # Unauthenticated caller must not see internal draft reports
+                unauth_detail = await client.get(f"/api/v1/reports/{result.report_id}")
+                assert unauth_detail.status_code == 404
+
+                await authenticate_admin_client(
+                    client,
+                    priv_key=priv_key,
+                    wallet_address=wallet_address,
+                )
                 detail = await client.get(f"/api/v1/reports/{result.report_id}")
                 assert detail.status_code == 200
                 body = detail.json()

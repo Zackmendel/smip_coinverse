@@ -491,6 +491,7 @@ class EditorialReportCardOut(BaseModel):
     scope_type: str
     title: str
     executive_summary: str | None = None
+    key_highlights: list[str] = Field(default_factory=list)
     confidence: str | None = None
     report_freshness: str | None = None
     limitations: list[str] = Field(default_factory=list)
@@ -500,6 +501,16 @@ class EditorialReportCardOut(BaseModel):
     generated_at: datetime
     version: int = 1
     related_reports: list[EditorialRelatedReportLinkOut] = Field(default_factory=list)
+
+
+LeadEditionSelectionMode = Literal["primary", "secondary_fallback", "empty"]
+
+
+class EditorialLeadEditionDataOut(BaseModel):
+    selection_mode: LeadEditionSelectionMode
+    lead_edition: EditorialReportCardOut | None = None
+    previous_edition: EditorialReportCardOut | None = None
+    primary_unavailable_note: str | None = None
 
 
 class EditorialMarketMoverItemOut(BaseModel):
@@ -594,6 +605,7 @@ class EditorialSectionEnvelope(BaseModel, Generic[T]):
 class EditorialHomepageResponse(BaseModel):
     as_of: datetime
     coverage_note: str
+    lead_edition: EditorialSectionEnvelope[EditorialLeadEditionDataOut]
     lead_daily_brief: EditorialSectionEnvelope[EditorialReportCardOut]
     latest_research: EditorialSectionEnvelope[list[EditorialReportCardOut]]
     market_movers: EditorialSectionEnvelope[EditorialMarketMoversDataOut]

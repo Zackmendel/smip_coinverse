@@ -1,0 +1,2204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>THE SMIP DISPATCH — Solana Market Intelligence Protocol</title>
+
+  <!-- Google Fonts: Playfair Display, Newsreader, IBM Plex Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Playfair+Display:ital,wght@0,700;0,900;1,700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            paper: 'rgb(var(--bg-paper-rgb) / <alpha-value>)',
+            paperDark: 'rgb(var(--bg-paper-dark-rgb) / <alpha-value>)',
+            ink: 'rgb(var(--ink-primary-rgb) / <alpha-value>)',
+            slateInk: 'rgb(var(--ink-muted-rgb) / <alpha-value>)',
+            rule: 'rgb(var(--rule-light-rgb) / <alpha-value>)',
+            crimson: 'rgb(var(--accent-crimson-rgb) / <alpha-value>)',
+            forest: 'rgb(var(--accent-forest-rgb) / <alpha-value>)',
+          },
+          fontFamily: {
+            display: ['"Playfair Display"', 'Georgia', 'serif'],
+            serif: ['"Newsreader"', 'Georgia', 'serif'],
+            mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    :root,
+    [data-theme="light"] {
+      --bg-paper: #F4F0E6;
+      --bg-paper-rgb: 244 240 230;
+      --bg-paper-dark: #EAE3D2;
+      --bg-paper-dark-rgb: 234 227 210;
+      --ink-primary: #141413;
+      --ink-primary-rgb: 20 20 19;
+      --ink-muted: #4A4740;
+      --ink-muted-rgb: 74 71 64;
+      --rule-light: #C9C1B0;
+      --rule-light-rgb: 201 193 176;
+      --accent-crimson: #A62B20;
+      --accent-crimson-rgb: 166 43 32;
+      --accent-forest: #185A3B;
+      --accent-forest-rgb: 24 90 59;
+      --grain-opacity: 0.045;
+    }
+
+    [data-theme="dark"] {
+      --bg-paper: #161513;
+      --bg-paper-rgb: 22 21 19;
+      --bg-paper-dark: #211F1C;
+      --bg-paper-dark-rgb: 33 31 28;
+      --ink-primary: #EDE7DA;
+      --ink-primary-rgb: 237 231 218;
+      --ink-muted: #A8A194;
+      --ink-muted-rgb: 168 161 148;
+      --rule-light: #3A3630;
+      --rule-light-rgb: 58 54 48;
+      --accent-crimson: #E56356;
+      --accent-crimson-rgb: 229 99 86;
+      --accent-forest: #45B880;
+      --accent-forest-rgb: 69 184 128;
+      --grain-opacity: 0.035;
+    }
+
+    html {
+      background-color: var(--bg-paper);
+      color: var(--ink-primary);
+      scroll-behavior: smooth;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    body {
+      background-color: var(--bg-paper);
+      color: var(--ink-primary);
+      font-family: 'Newsreader', Georgia, serif;
+      position: relative;
+      overflow-x: hidden;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    /* Subtle Pure-CSS Archival Newsprint Grain Overlay */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 40;
+      opacity: var(--grain-opacity);
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+    }
+
+    /* Tabular Numerals for Financial Precision */
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Editorial Double Rules */
+    .double-rule-y {
+      border-top: 3px double var(--ink-primary);
+      border-bottom: 3px double var(--ink-primary);
+    }
+    .double-rule-b {
+      border-bottom: 3px double var(--ink-primary);
+    }
+    .double-rule-t {
+      border-top: 3px double var(--ink-primary);
+    }
+
+    /* Classic Editorial Drop Cap */
+    .drop-cap::first-letter {
+      float: left;
+      font-family: 'Playfair Display', Georgia, serif;
+      font-size: 3.6rem;
+      line-height: 0.82;
+      padding-right: 0.55rem;
+      padding-top: 0.2rem;
+      font-weight: 900;
+      color: var(--ink-primary);
+    }
+
+    /* Ticker Tape Subtle Scroll on Mobile */
+    .ticker-scroll::-webkit-scrollbar {
+      height: 4px;
+    }
+    .ticker-scroll::-webkit-scrollbar-thumb {
+      background: var(--rule-light);
+    }
+
+    /* Realistic Broadsheet Book & Page-Curl Engine Styles */
+    .flip-book-shell {
+      position: relative;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    .book-stack-edge {
+      background: repeating-linear-gradient(
+        90deg,
+        var(--bg-paper) 0px,
+        var(--bg-paper) 1.5px,
+        var(--rule-light) 1.5px,
+        var(--rule-light) 2.5px
+      );
+      transition: width 0.35s ease;
+    }
+
+    /* Deep Softly Shaded Center Book Spine / Gutter */
+    .spine-crease {
+      background: linear-gradient(
+        90deg,
+        rgba(20, 20, 19, 0) 0%,
+        rgba(20, 20, 19, 0.06) 32%,
+        rgba(20, 20, 19, 0.18) 47%,
+        rgba(20, 20, 19, 0.28) 50%,
+        rgba(20, 20, 19, 0.16) 53%,
+        rgba(20, 20, 19, 0.05) 68%,
+        rgba(20, 20, 19, 0) 100%
+      );
+    }
+
+    .corner-hotspot {
+      position: absolute;
+      width: 88px;
+      height: 88px;
+      z-index: 35;
+      cursor: grab;
+    }
+    .corner-hotspot:active {
+      cursor: grabbing;
+    }
+
+    /* Active Nav Tab */
+    .nav-tab-active {
+      background-color: var(--ink-primary);
+      color: var(--bg-paper);
+    }
+
+    /* Sortable Header Cursor */
+    th.sortable {
+      cursor: pointer;
+      user-select: none;
+    }
+    th.sortable:hover {
+      background-color: var(--bg-paper-dark);
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-ink selection:text-paper">
+
+  <!-- Toast Notification Container (Replaces alert()) -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Main Broadsheet Container -->
+  <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
+
+    <!-- ========================================================= -->
+    <!-- MASTHEAD & VERIFIED NETWORK TELEMETRY                     -->
+    <!-- ========================================================= -->
+    <header class="mb-4">
+      <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-3 pb-3 border-b-2 border-ink">
+        <!-- Left Box: Objective Solana RPC Telemetry -->
+        <div class="md:col-span-3 border border-ink p-2.5 bg-paperDark/40 font-mono text-[12px] leading-snug tabular-nums">
+          <div class="uppercase font-semibold text-ink tracking-wider">SOLANA RPC TELEMETRY</div>
+          <div class="text-slateInk mt-0.5">EPOCH 714 · TPS: <span class="text-ink font-semibold">4,210</span></div>
+          <div class="text-slateInk">FINALITY: <span class="text-forest font-semibold">412ms</span> (VERIFIED)</div>
+        </div>
+
+        <!-- Center Masthead -->
+        <div class="md:col-span-6 text-center py-1">
+          <div class="font-mono text-[11px] uppercase tracking-[0.22em] text-slateInk mb-1">
+            SOLANA MARKET INTELLIGENCE PROTOCOL · EVIDENCE-ONLY DESK
+          </div>
+          <h1 class="font-display font-black text-4xl sm:text-5xl lg:text-6xl tracking-tight uppercase leading-none text-ink">
+            THE SMIP DISPATCH
+          </h1>
+          <div class="font-serif italic text-[14px] text-slateInk mt-1">
+            On-Chain Liquidity Audits, Exit Capacity Ledgers &amp; Verified Ecosystem Reporting
+          </div>
+        </div>
+
+        <!-- Right Box: Edition & Issue Metadata -->
+        <div class="md:col-span-3 border border-ink p-2.5 bg-ink text-paper font-mono text-[12px] leading-snug text-left md:text-right tabular-nums">
+          <div class="uppercase font-semibold tracking-wider">DEC 10, 2026</div>
+          <div class="text-paper/90 mt-0.5">ISSUE #42 · MORNING EDITION</div>
+          <div class="text-paper/75">PERMALINK: SMIP.IO/42</div>
+        </div>
+      </div>
+
+      <!-- Editorial Navigation Bar -->
+      <nav aria-label="Primary Sections" class="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-ink font-mono text-[12px]">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="nav-front" onclick="switchView('front')" class="nav-tab-active px-3 py-1.5 border border-ink uppercase font-semibold transition-colors">
+            Front Page
+          </button>
+          <button id="nav-financial" onclick="switchView('financial')" class="px-3 py-1.5 border border-ink bg-paper text-ink hover:bg-paperDark uppercase font-semibold transition-colors">
+            Financial Pages (Tokens &amp; Exit)
+          </button>
+          <button id="nav-dispatches" onclick="switchView('dispatches')" class="px-3 py-1.5 border border-ink bg-paper text-ink hover:bg-paperDark uppercase font-semibold transition-colors">
+            Wire Dispatches
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            id="theme-toggle-btn"
+            onclick="toggleTheme()"
+            aria-label="Toggle Light and Dark Theme"
+            aria-pressed="false"
+            class="px-3 py-1.5 border border-ink bg-paper text-ink hover:bg-ink hover:text-paper uppercase font-semibold transition-colors flex items-center gap-1.5"
+          >
+            <span>☾ Night Edition</span>
+          </button>
+          <button onclick="openFlipModal()" class="px-3 py-1.5 border border-ink bg-paperDark/70 text-ink hover:bg-ink hover:text-paper uppercase font-semibold transition-colors flex items-center gap-1.5">
+            <span>📖 Flip Print Edition</span>
+          </button>
+          <button onclick="openClippingModal()" class="px-3 py-1.5 border border-crimson text-crimson hover:bg-crimson hover:text-paper uppercase font-semibold transition-colors">
+            ✂ Share Clipping
+          </button>
+        </div>
+      </nav>
+
+      <!-- ========================================================= -->
+      <!-- SIGNATURE FEATURE: PROMINENT MINT / TOKEN SEARCH BAR      -->
+      <!-- ========================================================= -->
+      <div class="py-2.5 px-3 bg-paperDark/60 border-b-2 border-ink flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <form onsubmit="handleMintSearch(event)" class="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <label for="mint-search-input" class="font-mono text-[12px] font-semibold uppercase tracking-wider text-ink whitespace-nowrap">
+            CHECK TOKEN / MINT:
+          </label>
+          <div class="flex-1 flex items-center border border-ink bg-paper">
+            <input
+              id="mint-search-input"
+              type="text"
+              placeholder="Paste Solana mint address (e.g. So111...112) or symbol (SOL, JUP, DRIFT)..."
+              class="w-full px-3 py-1.5 bg-transparent font-mono text-[13px] text-ink placeholder:text-slateInk/70 focus:outline-none"
+            />
+            <button type="submit" class="px-4 py-1.5 bg-ink text-paper font-mono text-[12px] font-semibold uppercase hover:bg-slateInk transition-colors whitespace-nowrap">
+              Audit Exit →
+            </button>
+          </div>
+        </form>
+
+        <!-- Quick-Inspect Token Pills -->
+        <div class="flex flex-wrap items-center gap-1.5 font-mono text-[12px]">
+          <span class="text-slateInk uppercase">QUICK AUDIT:</span>
+          <button onclick="inspectToken('SOL')" class="px-2 py-0.5 border border-ink bg-paper hover:bg-ink hover:text-paper transition-colors">SOL</button>
+          <button onclick="inspectToken('JUP')" class="px-2 py-0.5 border border-ink bg-paper hover:bg-ink hover:text-paper transition-colors">JUP</button>
+          <button onclick="inspectToken('RENDER')" class="px-2 py-0.5 border border-ink bg-paper hover:bg-ink hover:text-paper transition-colors">RENDER</button>
+          <button onclick="inspectToken('BONK')" class="px-2 py-0.5 border border-ink bg-paper hover:bg-ink hover:text-paper transition-colors">BONK</button>
+          <button onclick="inspectToken('DRIFT')" class="px-2 py-0.5 border border-crimson text-crimson bg-paper hover:bg-crimson hover:text-paper transition-colors" title="Thin Exit Liquidity Alert">DRIFT (!)</button>
+        </div>
+      </div>
+
+      <!-- Timestamped CoinGecko + RPC Ticker Tape -->
+      <div class="double-rule-b py-1.5 px-2 bg-paper flex items-center gap-3 overflow-x-auto ticker-scroll font-mono text-[12px] tabular-nums whitespace-nowrap">
+        <span class="font-semibold uppercase text-crimson shrink-0">COINGECKO TAPE (AS OF 15:42 UTC):</span>
+        <div id="ticker-strip" class="flex items-center gap-4"></div>
+      </div>
+    </header>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 1: FRONT PAGE (MORNING EDITION EDITORIAL)            -->
+    <!-- ========================================================= -->
+    <main id="view-front" class="block">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Left/Center 8 Columns: Lead Report & Featured Research -->
+        <div class="lg:col-span-8 lg:border-r lg:border-rule lg:pr-6">
+          <!-- Lead Headline Block -->
+          <article class="pb-6 border-b-2 border-ink">
+            <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[12px] text-slateInk mb-2">
+              <span class="uppercase font-semibold text-crimson">LEAD DISPATCH · LIQUIDITY STRUCTURE</span>
+              <span>PUBLISHED 14:00 UTC · ISSUE #42</span>
+            </div>
+
+            <h2 class="font-display font-black text-3xl sm:text-4xl lg:text-[42px] leading-[1.08] tracking-tight text-ink mb-3">
+              Solana DEX Volume Reaches $3.1B Quarterly High as Aggregator Routing Consolidates
+            </h2>
+
+            <div class="font-mono text-[12px] text-slateInk border-y border-rule py-1.5 mb-4 flex flex-wrap items-center justify-between gap-2">
+              <span>BY SMIP RESEARCH DESK · AI-ASSISTED, HUMAN-REVIEWED</span>
+              <span>DATA SOURCES: SOLANA RPC, JUPITER ROUTER, COINGECKO</span>
+            </div>
+
+            <!-- Interactive Duotone SVG Chart (Evidence-Backed Figure) -->
+            <figure class="border border-ink bg-paperDark/35 p-3 sm:p-4 mb-5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-rule pb-2 mb-3 font-mono text-[12px]">
+                <span class="font-semibold uppercase text-ink">FIG 1.0 · 30-DAY SOLANA DEX VOLUME ($B) VS. MEDIAN $50K EXIT SLIPPAGE (%)</span>
+                <span id="chart-hover-readout" class="text-crimson font-semibold">HOVER BAR TO INSPECT DATE</span>
+              </div>
+
+              <div class="w-full overflow-x-auto">
+                <svg id="lead-duotone-chart" viewBox="0 0 680 220" class="w-full h-auto block" role="img" aria-label="30-Day Solana DEX Volume and Median Slippage Chart"></svg>
+              </div>
+
+              <figcaption class="mt-2 pt-2 border-t border-rule flex flex-wrap items-center justify-between gap-2 font-mono text-[12px] text-slateInk">
+                <div class="flex items-center gap-4">
+                  <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 bg-ink inline-block"></span> 24H DEX Volume ($B)</span>
+                  <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 bg-crimson inline-block"></span> Median $50k Sell Impact (%)</span>
+                </div>
+                <span>PRINT NO. 104 · VERIFIED ON-CHAIN</span>
+              </figcaption>
+            </figure>
+
+            <!-- Lead Copy -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5 text-[16px] leading-relaxed text-ink">
+              <p class="drop-cap">
+                Aggregate decentralized exchange turnover on Solana cleared $3.12 billion over the trailing 24-hour window, marking a quarterly peak driven primarily by concentrated liquidity pools on Raydium CLMM and Orca Whirlpools. Unlike prior volume surges dominated by fragmented single-pool speculation, 74% of notional flow routed through smart-order aggregators.
+              </p>
+              <div>
+                <p class="mb-4">
+                  As a result, median price impact for a standardized $50,000 market sell across top-15 ecosystem tokens compressed from 1.42% to 0.89% over the trailing 14 days. Outside the top eight pools, however, $50k exit slippage still exceeds 3.5%, requiring pre-trade depth verification.
+                </p>
+                <div class="flex flex-wrap items-center gap-2 font-mono text-[12px]">
+                  <button onclick="openReportModal('lead')" class="px-3.5 py-2 bg-ink text-paper font-semibold uppercase hover:bg-slateInk transition-colors">
+                    Read Full Dispatch →
+                  </button>
+                  <button onclick="openClippingModal()" class="px-3.5 py-2 border border-ink bg-paper text-ink font-semibold uppercase hover:bg-paperDark transition-colors">
+                    ✂ Clip to X / Telegram
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Secondary Featured Reports (2 Columns) -->
+          <section class="pt-5">
+            <div class="font-mono text-[12px] font-semibold uppercase tracking-widest text-slateInk mb-4 flex items-center gap-2">
+              <span>{ FEATURED RESEARCH BRIEFS }</span>
+              <span class="flex-1 border-b border-rule"></span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <!-- Brief 1 -->
+              <article class="md:border-r md:border-rule md:pr-5 flex flex-col justify-between">
+                <div>
+                  <div class="font-mono text-[12px] text-crimson font-semibold uppercase mb-1">BULLETIN · EPOCH 714</div>
+                  <h3 class="font-display font-bold text-2xl leading-tight mb-2">
+                    Validator Economics &amp; MEV Distribution Across 432,000 Slots
+                  </h3>
+                  <div class="font-mono text-[12px] text-slateInk mb-2.5">
+                    BY SMIP RESEARCH DESK · HUMAN-REVIEWED
+                  </div>
+                  <p class="text-[15px] leading-relaxed text-ink/90 mb-3">
+                    Priority fee revenue across the top 50 stake-weighted validators rose 14.2% epoch-over-epoch, while Jito tip distributions accounted for 38% of total block rewards without degrading 412ms median finality.
+                  </p>
+                </div>
+                <div class="pt-2 border-t border-rule flex items-center justify-between font-mono text-[12px]">
+                  <button onclick="openReportModal('validator')" class="font-semibold uppercase underline hover:text-crimson">
+                    Open Bulletin →
+                  </button>
+                  <button onclick="openClippingModal({
+                    headline: 'VALIDATOR PRIORITY FEES RISE 14.2% IN EPOCH 714 AS FINALITY HOLDS AT 412MS',
+                    stat: '38% JITO MEV SHARE · 4,210 AVG TPS',
+                    impact: 'NETWORK STATUS: VERIFIED',
+                    issue: 'ISSUE #42 · BULLETIN'
+                  })" class="text-slateInk hover:text-ink uppercase">
+                    ✂ Clip
+                  </button>
+                </div>
+              </article>
+
+              <!-- Brief 2 -->
+              <article class="flex flex-col justify-between">
+                <div>
+                  <div class="font-mono text-[12px] text-ink font-semibold uppercase mb-1">WEEKLY REVIEW · POOL DEPTH</div>
+                  <h3 class="font-display font-bold text-2xl leading-tight mb-2">
+                    Concentrated Liquidity Tightens 22% Across Top 50 CLMM Pools
+                  </h3>
+                  <div class="font-mono text-[12px] text-slateInk mb-2.5">
+                    BY SMIP RESEARCH DESK · HUMAN-REVIEWED
+                  </div>
+                  <p class="text-[15px] leading-relaxed text-ink/90 mb-3">
+                    Active market makers narrowed tick ranges following lower realized SOL/USDC volatility, trimming effective spreads by 5 bps for retail swaps while steepening out-of-range cliff risk for $100k+ market exits.
+                  </p>
+                </div>
+                <div class="pt-2 border-t border-rule flex items-center justify-between font-mono text-[12px]">
+                  <button onclick="openReportModal('liquidity')" class="font-semibold uppercase underline hover:text-crimson">
+                    Open Review →
+                  </button>
+                  <button onclick="openClippingModal({
+                    headline: 'CONCENTRATED LIQUIDITY RANGES TIGHTEN 22% ACROSS TOP 50 SOLANA POOLS',
+                    stat: '-5 BPS RETAIL SPREAD · CLIFF RISK ELEVATED',
+                    impact: '$50k Median Exit: -0.89%',
+                    issue: 'ISSUE #42 · WEEKLY REVIEW'
+                  })" class="text-slateInk hover:text-ink uppercase">
+                    ✂ Clip
+                  </button>
+                </div>
+              </article>
+            </div>
+          </section>
+        </div>
+
+        <!-- Right 4 Columns: Compact Market Ledger & Live Dispatches -->
+        <aside class="lg:col-span-4 space-y-6">
+          <!-- Compact Market Ledger & Exit Capacity Box -->
+          <section class="border-2 border-ink bg-paper">
+            <div class="bg-ink text-paper px-3 py-2 font-mono text-[12px] font-semibold uppercase tracking-wider flex items-center justify-between">
+              <span>MARKET LEDGER &amp; EXIT CAPACITY</span>
+              <span>LIVE RPC</span>
+            </div>
+
+            <div class="p-3">
+              <p class="font-mono text-[12px] text-slateInk mb-2.5">
+                Click any token row to inspect full orderbook depth &amp; custom exit slippage.
+              </p>
+
+              <div class="overflow-x-auto">
+                <table class="w-full font-mono text-[12px] tabular-nums border-collapse">
+                  <thead>
+                    <tr class="border-b-2 border-ink text-left text-slateInk">
+                      <th class="py-1.5">TOKEN</th>
+                      <th class="py-1.5 text-right">PRICE</th>
+                      <th class="py-1.5 text-right">24H</th>
+                      <th class="py-1.5 text-right">$10K EXIT</th>
+                    </tr>
+                  </thead>
+                  <tbody id="front-ledger-body" class="divide-y divide-rule"></tbody>
+                </table>
+              </div>
+
+              <button onclick="switchView('financial')" class="mt-3 w-full py-2 border border-ink bg-paperDark/70 hover:bg-ink hover:text-paper font-mono text-[12px] font-semibold uppercase transition-colors">
+                Open Full Financial Pages &amp; Calculator →
+              </button>
+            </div>
+          </section>
+
+          <!-- Compact Wire Dispatches Rail -->
+          <section class="border border-ink p-3.5 bg-paperDark/25">
+            <div class="flex items-center justify-between border-b-2 border-ink pb-2 mb-3">
+              <h3 class="font-mono text-[12px] font-semibold uppercase tracking-wider text-ink">
+                LATEST WIRE DISPATCHES
+              </h3>
+              <span class="font-mono text-[12px] text-crimson font-semibold">● LIVE</span>
+            </div>
+
+            <div id="front-dispatches-list" class="space-y-3 divide-y divide-rule"></div>
+
+            <button onclick="switchView('dispatches')" class="mt-3 w-full py-1.5 border border-ink bg-paper hover:bg-ink hover:text-paper font-mono text-[12px] font-semibold uppercase transition-colors">
+              View All Wire Dispatches →
+            </button>
+          </section>
+
+          <!-- Editorial Verification Charter -->
+          <section class="border border-ink p-3.5 bg-paper font-mono text-[12px] leading-relaxed">
+            <div class="font-semibold uppercase text-ink border-b border-rule pb-1.5 mb-2">
+              EDITORIAL STANDARD · NO PREDICTIONS
+            </div>
+            <p class="text-slateInk">
+              Every headline and metric in The SMIP Dispatch is validated against on-chain Solana RPC state and DEX pool reserves. We publish verifiable exit capacity and flow telemetry—never price targets or promotional hype.
+            </p>
+          </section>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 2: FINANCIAL PAGES (DENSE TRADER & EXIT CALCULATOR)  -->
+    <!-- ========================================================= -->
+    <section id="view-financial" class="hidden space-y-6">
+      <!-- Top Dossier & Exit Capacity Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Left 7 Columns: Active Token Dossier -->
+        <div class="lg:col-span-7 border-2 border-ink bg-paper p-4 sm:p-5">
+          <div class="flex flex-wrap items-start justify-between gap-3 border-b-2 border-ink pb-3 mb-4">
+            <div>
+              <div class="font-mono text-[12px] uppercase text-slateInk">TOKEN LIQUIDITY DOSSIER · ISSUE #42</div>
+              <div class="flex items-center gap-3 mt-1">
+                <h2 id="dossier-title" class="font-display font-black text-3xl sm:text-4xl text-ink">Solana (SOL)</h2>
+                <span id="dossier-grade" class="font-mono text-[13px] font-semibold px-2.5 py-0.5 bg-ink text-paper">GRADE A+ · DEEP</span>
+              </div>
+            </div>
+
+            <button onclick="clipActiveToken()" class="px-3 py-1.5 border border-crimson text-crimson hover:bg-crimson hover:text-paper font-mono text-[12px] font-semibold uppercase transition-colors">
+              ✂ Clip Token Card
+            </button>
+          </div>
+
+          <!-- Mint Address Row -->
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-paperDark/60 border border-rule px-3 py-2 mb-4 font-mono text-[12px]">
+            <div class="truncate">
+              <span class="text-slateInk uppercase mr-2">MINT:</span>
+              <span id="dossier-mint" class="text-ink font-medium select-all">So11111111111111111111111111111111111111112</span>
+            </div>
+            <button onclick="copyActiveMint()" class="px-2.5 py-1 border border-ink bg-paper hover:bg-ink hover:text-paper uppercase font-semibold shrink-0 transition-colors">
+              Copy Mint
+            </button>
+          </div>
+
+          <!-- Key Tabular Telemetry Grid -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono tabular-nums mb-4">
+            <div class="border border-rule p-2.5">
+              <div class="text-[12px] text-slateInk uppercase">SPOT PRICE</div>
+              <div id="dossier-price" class="text-lg font-semibold text-ink mt-0.5">$184.20</div>
+            </div>
+            <div class="border border-rule p-2.5">
+              <div class="text-[12px] text-slateInk uppercase">24H CHANGE</div>
+              <div id="dossier-change" class="text-lg font-semibold text-forest mt-0.5">▲ +4.20%</div>
+            </div>
+            <div class="border border-rule p-2.5">
+              <div class="text-[12px] text-slateInk uppercase">24H DEX VOL</div>
+              <div id="dossier-vol" class="text-lg font-semibold text-ink mt-0.5">$1.42B</div>
+            </div>
+            <div class="border border-rule p-2.5">
+              <div class="text-[12px] text-slateInk uppercase">ACTIVE DEPTH</div>
+              <div id="dossier-liq" class="text-lg font-semibold text-ink mt-0.5">$612.4M</div>
+            </div>
+          </div>
+
+          <div class="font-mono text-[12px] text-slateInk border-t border-rule pt-3 flex flex-wrap items-center justify-between gap-2">
+            <span>PRIMARY VENUES: <strong id="dossier-route" class="text-ink">Raydium CLMM + Orca</strong></span>
+            <span>QUOTE REFRESH: <strong class="text-ink">AS OF 15:42 UTC</strong></span>
+          </div>
+        </div>
+
+        <!-- Right 5 Columns: Interactive Exit Capacity Calculator -->
+        <div class="lg:col-span-5 border-2 border-ink bg-paperDark/40 p-4 sm:p-5 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between border-b-2 border-ink pb-2 mb-3 font-mono">
+              <span class="text-[13px] font-semibold uppercase text-ink">EXIT CAPACITY CALCULATOR</span>
+              <span class="text-[12px] text-crimson font-semibold">MARKET SELL SIM</span>
+            </div>
+
+            <p class="font-serif text-[14px] text-slateInk mb-3">
+              Estimate immediate spot price impact when liquidating <strong id="calc-symbol-label" class="text-ink font-mono">SOL</strong> into USDC across aggregated Solana liquidity pools.
+            </p>
+
+            <!-- Preset Clip Sizes -->
+            <div class="grid grid-cols-4 gap-1.5 font-mono text-[12px] mb-3">
+              <button onclick="setExitPreset(1000)" id="preset-1000" class="py-1.5 border border-ink bg-paper hover:bg-ink hover:text-paper font-semibold transition-colors">$1k</button>
+              <button onclick="setExitPreset(10000)" id="preset-10000" class="py-1.5 border border-ink bg-ink text-paper font-semibold transition-colors">$10k</button>
+              <button onclick="setExitPreset(50000)" id="preset-50000" class="py-1.5 border border-ink bg-paper hover:bg-ink hover:text-paper font-semibold transition-colors">$50k</button>
+              <button onclick="setExitPreset(250000)" id="preset-250000" class="py-1.5 border border-ink bg-paper hover:bg-ink hover:text-paper font-semibold transition-colors">$250k</button>
+            </div>
+
+            <!-- Custom USD Amount Input -->
+            <div class="flex items-center border border-ink bg-paper px-3 py-1.5 mb-4 font-mono text-[13px]">
+              <span class="text-slateInk mr-2">USD CLIP: $</span>
+              <input
+                id="custom-exit-input"
+                type="number"
+                min="100"
+                step="500"
+                value="10000"
+                oninput="handleCustomExitInput(this.value)"
+                class="w-full bg-transparent text-ink font-semibold focus:outline-none tabular-nums"
+              />
+            </div>
+          </div>
+
+          <!-- Calculated Output Box -->
+          <div class="border border-ink bg-paper p-3 font-mono tabular-nums space-y-2">
+            <div class="flex items-center justify-between text-[13px]">
+              <span class="text-slateInk">ESTIMATED SLIPPAGE:</span>
+              <span id="calc-impact-pct" class="font-bold text-forest">-0.04%</span>
+            </div>
+            <div class="flex items-center justify-between text-[12px]">
+              <span class="text-slateInk">SLIPPAGE COST (USD):</span>
+              <span id="calc-impact-usd" class="font-semibold text-ink">-$4.00</span>
+            </div>
+            <div class="flex items-center justify-between text-[12px] border-t border-rule pt-2">
+              <span class="text-slateInk">NET USDC RECEIVED:</span>
+              <span id="calc-net-usd" class="font-bold text-ink">$9,996.00</span>
+            </div>
+            <div id="calc-advisory" class="text-[12px] pt-1 font-semibold text-forest uppercase">
+              ✓ DEEP LIQUIDITY — SINGLE-CLIP EXECUTION SAFE
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Full-Width Sortable Ecosystem Ledger -->
+      <div class="border-2 border-ink bg-paper">
+        <div class="bg-ink text-paper px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[12px]">
+          <span class="font-semibold uppercase tracking-wider">SOLANA ECOSYSTEM LIQUIDITY &amp; EXIT LEDGER (CLICK COLUMN TO SORT)</span>
+          <span class="text-paper/80">TABULAR NUMERALS · VERIFIED ON-CHAIN RESERVES</span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full font-mono text-[12px] tabular-nums border-collapse">
+            <thead>
+              <tr class="border-b-2 border-ink bg-paperDark/50 text-left text-ink uppercase">
+                <th onclick="sortLedger('symbol')" class="sortable py-2.5 px-3">Token ↕</th>
+                <th onclick="sortLedger('price')" class="sortable py-2.5 px-3 text-right">Price ↕</th>
+                <th onclick="sortLedger('change24h')" class="sortable py-2.5 px-3 text-right">24h Chg ↕</th>
+                <th onclick="sortLedger('vol24h')" class="sortable py-2.5 px-3 text-right">24h Vol ↕</th>
+                <th onclick="sortLedger('liquidity')" class="sortable py-2.5 px-3 text-right">Pool Depth ↕</th>
+                <th onclick="sortLedger('impact10k')" class="sortable py-2.5 px-3 text-right">$10k Exit ↕</th>
+                <th onclick="sortLedger('impact50k')" class="sortable py-2.5 px-3 text-right">$50k Exit ↕</th>
+                <th onclick="sortLedger('grade')" class="sortable py-2.5 px-3 text-right">Grade ↕</th>
+              </tr>
+            </thead>
+            <tbody id="full-ledger-body" class="divide-y divide-rule"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 3: WIRE DISPATCHES (CHRONOLOGICAL EVENT FEED)        -->
+    <!-- ========================================================= -->
+    <section id="view-dispatches" class="hidden">
+      <div class="border-2 border-ink bg-paper p-4 sm:p-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-ink pb-3 mb-4">
+          <div>
+            <div class="font-mono text-[12px] uppercase text-crimson font-semibold">REAL-TIME TELEMETRY LOG</div>
+            <h2 class="font-display font-black text-2xl sm:text-3xl text-ink">SMIP Wire Dispatches · Issue #42</h2>
+          </div>
+
+          <!-- Category Filter Tabs -->
+          <div class="flex flex-wrap gap-1.5 font-mono text-[12px]">
+            <button onclick="filterDispatches('All')" id="filter-All" class="px-3 py-1 border border-ink bg-ink text-paper font-semibold uppercase">All</button>
+            <button onclick="filterDispatches('Liquidity Shifts')" id="filter-Liquidity Shifts" class="px-3 py-1 border border-ink bg-paper text-ink hover:bg-paperDark font-semibold uppercase">Liquidity Shifts</button>
+            <button onclick="filterDispatches('Whale Flows')" id="filter-Whale Flows" class="px-3 py-1 border border-ink bg-paper text-ink hover:bg-paperDark font-semibold uppercase">Whale Flows</button>
+            <button onclick="filterDispatches('Governance')" id="filter-Governance" class="px-3 py-1 border border-ink bg-paper text-ink hover:bg-paperDark font-semibold uppercase">Governance</button>
+          </div>
+        </div>
+
+        <div id="dispatches-feed-list" class="divide-y divide-rule"></div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="mt-8 pt-4 border-t-2 border-ink flex flex-col sm:flex-row items-center justify-between gap-2 font-mono text-[12px] text-slateInk">
+      <div>THE SMIP DISPATCH · ISSUE #42 · AI-ASSISTED, HUMAN-REVIEWED</div>
+      <div>EVIDENCE-ONLY RESEARCH · NOT FINANCIAL ADVICE · SMIP.IO/42</div>
+    </footer>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL A: REALISTIC BOOK PAGE-CURL EDITION ('FLIP EDITION')-->
+  <!-- ========================================================= -->
+  <div id="flip-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Realistic Broadsheet Page-Curl Edition">
+    <!-- Top Controls -->
+    <div class="w-full max-w-5xl flex flex-wrap items-center justify-between gap-2 text-[#F4F0E6] font-mono text-[12px] mb-3">
+      <div class="flex items-center gap-3">
+        <span class="uppercase font-semibold tracking-wider">SMIP PRINT EDITION · ISSUE #42</span>
+        <span id="flip-page-indicator" class="px-2 py-0.5 border border-[#F4F0E6]/40">SPREAD 1 OF 4</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          id="flip-zoom-btn"
+          onclick="toggleFlipZoom()"
+          class="px-3 py-1 border border-[#F4F0E6]/50 hover:bg-[#F4F0E6] hover:text-[#141413] transition-colors uppercase font-semibold"
+        >
+          Zoom: 100%
+        </button>
+        <button
+          id="flip-sound-btn"
+          onclick="togglePaperSound()"
+          class="px-3 py-1 border border-[#F4F0E6]/50 hover:bg-[#F4F0E6] hover:text-[#141413] transition-colors uppercase font-semibold"
+        >
+          Paper Sound: On
+        </button>
+        <button onclick="closeFlipModal()" class="px-3 py-1 border border-[#F4F0E6] hover:bg-[#F4F0E6] hover:text-[#141413] transition-colors uppercase font-semibold">
+          Close [ESC]
+        </button>
+      </div>
+    </div>
+
+    <!-- Physical Broadsheet Book Stage -->
+    <div id="flip-stage-wrapper" class="w-full max-w-5xl flex items-stretch justify-center transition-transform duration-300 origin-center">
+      <!-- Left Stacked Paper Edge Thickness -->
+      <div id="flip-stack-left" class="hidden md:block book-stack-edge border-y-2 border-l-2 border-ink shadow-inner" style="width: 3px;"></div>
+
+      <!-- Main Interactive 2-Page Broadsheet Canvas -->
+      <div id="flip-book" class="flip-book-shell flex-1 bg-paper text-ink border-2 border-ink shadow-2xl relative overflow-hidden min-h-[470px] sm:min-h-[530px]">
+        <!-- Base Static Spread (Current Pages) -->
+        <div class="grid grid-cols-2 w-full h-full min-h-[470px] sm:min-h-[530px]">
+          <div id="flip-left-page" class="p-4 sm:p-7 md:p-8 border-r border-rule flex flex-col justify-between bg-paper overflow-hidden"></div>
+          <div id="flip-right-page" class="p-4 sm:p-7 md:p-8 flex flex-col justify-between bg-paper overflow-hidden"></div>
+        </div>
+
+        <!-- Center Book Spine Shadow -->
+        <div class="spine-crease absolute inset-y-0 left-1/2 -translate-x-1/2 w-12 pointer-events-none z-10"></div>
+
+        <!-- Layer 1: Revealed Underlying Page (Clipped to the Uncovered Corner Region) -->
+        <div id="flip-reveal-layer" class="hidden absolute top-0 h-full w-1/2 pointer-events-none z-20 overflow-hidden bg-paper">
+          <div id="flip-reveal-content" class="w-full h-full p-4 sm:p-7 md:p-8 flex flex-col justify-between bg-paper"></div>
+          <!-- Dynamic Cast Shadow from Lifting Sheet -->
+          <div id="flip-under-shadow" class="absolute inset-0 pointer-events-none"></div>
+        </div>
+
+        <!-- Layer 2: Curled-Over Reverse Page (Rotated & Clipped to Folded Shape) -->
+        <div id="flip-curl-layer" class="hidden absolute inset-0 pointer-events-none z-30 overflow-hidden">
+          <div id="flip-curl-page" class="absolute top-0 left-0 w-1/2 h-full bg-paper border border-ink/25 shadow-xl overflow-hidden origin-top-left">
+            <div id="flip-curl-content" class="w-full h-full p-4 sm:p-7 md:p-8 flex flex-col justify-between bg-paper"></div>
+          </div>
+          <!-- Cylinder Curvature Highlight & Fold Crease Shading -->
+          <div id="flip-curl-shading" class="absolute inset-0 pointer-events-none"></div>
+        </div>
+
+        <!-- Interactive Corner Hotspots (Hover Peek + Drag) -->
+        <div id="hotspot-tr" class="corner-hotspot top-0 right-0" title="Drag or click to turn next"></div>
+        <div id="hotspot-br" class="corner-hotspot bottom-0 right-0" title="Drag or click to turn next"></div>
+        <div id="hotspot-tl" class="corner-hotspot top-0 left-0" title="Drag or click to turn previous"></div>
+        <div id="hotspot-bl" class="corner-hotspot bottom-0 left-0" title="Drag or click to turn previous"></div>
+      </div>
+
+      <!-- Right Stacked Paper Edge Thickness -->
+      <div id="flip-stack-right" class="hidden md:block book-stack-edge border-y-2 border-r-2 border-ink shadow-inner" style="width: 12px;"></div>
+    </div>
+
+    <!-- Bottom Navigation & Editorial Hint -->
+    <div class="w-full max-w-5xl flex flex-col sm:flex-row items-center justify-between gap-2 mt-4 font-mono text-[12px]">
+      <div class="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
+        <button id="flip-prev-btn" onclick="turnPage(-1)" class="px-4 py-2 bg-[#F4F0E6] text-[#141413] border border-[#141413] font-semibold uppercase hover:bg-[#EAE3D2] disabled:opacity-40 transition-colors">
+          ← Previous Spread
+        </button>
+        <div class="flex gap-1.5" id="flip-dots"></div>
+        <button id="flip-next-btn" onclick="turnPage(1)" class="px-4 py-2 bg-[#F4F0E6] text-[#141413] border border-[#141413] font-semibold uppercase hover:bg-[#EAE3D2] disabled:opacity-40 transition-colors">
+          Next Spread →
+        </button>
+      </div>
+      <div class="text-[#F4F0E6]/80 text-center sm:text-right">
+        Drag any corner to peel &amp; turn, or use ← → keys
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL B: SHAREABLE NEWSPAPER CLIPPING CARD                -->
+  <!-- ========================================================= -->
+  <div id="clipping-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Shareable Newspaper Clipping">
+    <div class="w-full max-w-lg">
+      <!-- The Vintage Clipping Card -->
+      <div class="bg-paper text-ink border-2 border-ink shadow-2xl p-6 relative">
+        <div class="flex items-center justify-between border-b-2 border-ink pb-2 mb-4">
+          <span class="font-display font-black text-xl tracking-tight uppercase">THE SMIP DISPATCH</span>
+          <span id="clip-issue" class="font-mono text-[12px] bg-ink text-paper px-2 py-0.5 uppercase">ISSUE #42 · MORNING EDITION</span>
+        </div>
+
+        <h3 id="clip-headline" class="font-display font-black text-2xl sm:text-3xl leading-tight text-ink mb-4">
+          SOLANA DEX VOLUME REACHES $3.1B QUARTERLY HIGH AS AGGREGATOR ROUTING CONSOLIDATES
+        </h3>
+
+        <div class="border-y border-rule py-3 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono">
+          <span id="clip-stat" class="text-[13px] font-semibold text-ink">$3.12B 24H VOL · 0.89% MEDIAN $50K SLIPPAGE</span>
+          <span id="clip-impact" class="text-[12px] font-semibold px-2 py-1 border border-crimson text-crimson bg-crimson/5 whitespace-nowrap">
+            $10k SOL Exit: -0.04%
+          </span>
+        </div>
+
+        <div class="flex items-center justify-between font-mono text-[12px] text-slateInk">
+          <span>SMIP RESEARCH DESK · VERIFIED ON-CHAIN</span>
+          <span>SMIP.IO/42</span>
+        </div>
+      </div>
+
+      <!-- Modal Actions -->
+      <div class="mt-3 flex flex-wrap items-center justify-end gap-2 font-mono text-[12px]">
+        <button onclick="copyClippingSummary()" class="px-4 py-2 bg-[#F4F0E6] text-[#141413] border border-[#141413] font-semibold uppercase hover:bg-[#EAE3D2] transition-colors">
+          Copy Clipping for X / Telegram
+        </button>
+        <button onclick="closeClippingModal()" class="px-4 py-2 bg-[#141413] text-[#F4F0E6] border border-[#F4F0E6]/40 font-semibold uppercase hover:bg-neutral-800 transition-colors">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL C: FULL REPORT READER                               -->
+  <!-- ========================================================= -->
+  <div id="report-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Research Report Reader">
+    <div class="bg-paper text-ink border-2 border-ink max-w-2xl w-full max-h-[85vh] overflow-y-auto p-6 sm:p-8 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-ink pb-2 mb-4 font-mono text-[12px] text-slateInk">
+        <span id="report-tag" class="uppercase font-semibold text-crimson">SMIP RESEARCH BRIEF</span>
+        <button onclick="closeReportModal()" class="px-2.5 py-1 border border-ink text-ink hover:bg-ink hover:text-paper uppercase font-semibold">Close</button>
+      </div>
+      <h2 id="report-title" class="font-display font-black text-2xl sm:text-3xl leading-tight mb-2"></h2>
+      <div class="font-mono text-[12px] text-slateInk border-b border-rule pb-3 mb-4">
+        BY SMIP RESEARCH DESK · AI-ASSISTED, HUMAN-REVIEWED · ISSUE #42
+      </div>
+      <div id="report-body" class="space-y-4 text-[16px] leading-relaxed text-ink"></div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- APPLICATION LOGIC & MARKET DATA                           -->
+  <!-- ========================================================= -->
+  <script>
+    // 1. COHERENT SOLANA MARKET DATASET
+    const TOKENS = [
+      {
+        symbol: 'SOL',
+        name: 'Solana',
+        mint: 'So11111111111111111111111111111111111111112',
+        price: 184.20,
+        change24h: 4.20,
+        vol24h: 1420000000,
+        liquidity: 612400000,
+        impact10k: 0.04,
+        impact50k: 0.16,
+        grade: 'A+',
+        status: 'DEEP',
+        route: 'Raydium CLMM + Orca'
+      },
+      {
+        symbol: 'JUP',
+        name: 'Jupiter',
+        mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+        price: 1.12,
+        change24h: -1.50,
+        vol24h: 186400000,
+        liquidity: 84200000,
+        impact10k: 0.18,
+        impact50k: 0.72,
+        grade: 'A',
+        status: 'DEEP',
+        route: 'Meteora DLMM + Raydium'
+      },
+      {
+        symbol: 'RENDER',
+        name: 'Render Token',
+        mint: 'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof',
+        price: 8.45,
+        change24h: 6.10,
+        vol24h: 94200000,
+        liquidity: 41800000,
+        impact10k: 0.34,
+        impact50k: 1.48,
+        grade: 'B+',
+        status: 'MODERATE',
+        route: 'Orca Whirlpools'
+      },
+      {
+        symbol: 'BONK',
+        name: 'Bonk',
+        mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+        price: 0.000042,
+        change24h: 12.40,
+        vol24h: 312500000,
+        liquidity: 56400000,
+        impact10k: 0.29,
+        impact50k: 1.25,
+        grade: 'A-',
+        status: 'DEEP',
+        route: 'Raydium AMM + Meteora'
+      },
+      {
+        symbol: 'JTO',
+        name: 'Jito',
+        mint: 'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL',
+        price: 3.85,
+        change24h: 8.40,
+        vol24h: 118700000,
+        liquidity: 49500000,
+        impact10k: 0.31,
+        impact50k: 1.32,
+        grade: 'B+',
+        status: 'MODERATE',
+        route: 'Orca + Phoenix'
+      },
+      {
+        symbol: 'PYTH',
+        name: 'Pyth Network',
+        mint: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3',
+        price: 0.48,
+        change24h: 2.10,
+        vol24h: 64300000,
+        liquidity: 28900000,
+        impact10k: 0.52,
+        impact50k: 2.15,
+        grade: 'B',
+        status: 'MODERATE',
+        route: 'Raydium CLMM'
+      },
+      {
+        symbol: 'WIF',
+        name: 'dogwifhat',
+        mint: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm',
+        price: 2.74,
+        change24h: -3.80,
+        vol24h: 245000000,
+        liquidity: 37100000,
+        impact10k: 0.44,
+        impact50k: 1.92,
+        grade: 'B',
+        status: 'VOLATILE',
+        route: 'Raydium AMM'
+      },
+      {
+        symbol: 'DRIFT',
+        name: 'Drift Protocol',
+        mint: 'DriFtupJYLTosbwoN8koMbEYSx54aFAVLddWsbksjwg7',
+        price: 1.46,
+        change24h: 5.30,
+        vol24h: 28400000,
+        liquidity: 11200000,
+        impact10k: 1.85,
+        impact50k: 6.40,
+        grade: 'C',
+        status: 'THIN',
+        route: 'Meteora DLMM'
+      }
+    ];
+
+    // 2. WIRE DISPATCHES DATA
+    const DISPATCHES = [
+      {
+        time: '15:38 UTC',
+        category: 'Liquidity Shifts',
+        token: 'SOL',
+        headline: 'Raydium CLMM SOL/USDC 0.04% pool added $18.4M in net concentrated depth over the past 2 hours.',
+        detail: 'Estimated $250k market sell slippage compressed from 0.84% to 0.61%.'
+      },
+      {
+        time: '15:19 UTC',
+        category: 'Whale Flows',
+        token: 'JTO',
+        headline: 'Single wallet withdrew 1.25M JTO ($4.81M) from Binance hot wallet to self-custody staking account.',
+        detail: 'No immediate DEX routing detected; on-chain circulating exchange balance down 0.9%.'
+      },
+      {
+        time: '14:52 UTC',
+        category: 'Liquidity Shifts',
+        token: 'DRIFT',
+        headline: 'LP withdrawal of $2.1M from Meteora DRIFT/USDC bin tightened exit capacity.',
+        detail: '$10k sell impact rose from 1.12% to 1.85%; flagged as THIN in Financial Pages.'
+      },
+      {
+        time: '14:15 UTC',
+        category: 'Governance',
+        token: 'JUP',
+        headline: 'Jupiter DAO ASR proposal #14 reached quorum with 68.4% YES votes across 142M staked JUP.',
+        detail: 'Voting window closes in 19 hours; fee-tier adjustments scheduled for Epoch 715.'
+      },
+      {
+        time: '13:40 UTC',
+        category: 'Whale Flows',
+        token: 'BONK',
+        headline: 'Aggregate smart-money wallets net-bought $3.4M BONK across 14 split Jupiter DCA orders.',
+        detail: 'Average execution impact held under 0.14% via 10-minute TWAP intervals.'
+      },
+      {
+        time: '12:55 UTC',
+        category: 'Governance',
+        token: 'PYTH',
+        headline: 'Pythian Council published updated oracle feed latency benchmarks for Epoch 714.',
+        detail: 'Median price-feed update interval recorded at 408ms across 420 active symbols.'
+      }
+    ];
+
+    // 3. 30-DAY CHART DATA
+    const CHART_DATA = [
+      { date: 'Nov 12', vol: 1.62, slip: 1.65 },
+      { date: 'Nov 15', vol: 1.85, slip: 1.54 },
+      { date: 'Nov 18', vol: 1.74, slip: 1.58 },
+      { date: 'Nov 21', vol: 2.10, slip: 1.42 },
+      { date: 'Nov 24', vol: 2.34, slip: 1.31 },
+      { date: 'Nov 27', vol: 2.18, slip: 1.35 },
+      { date: 'Nov 30', vol: 2.48, slip: 1.22 },
+      { date: 'Dec 02', vol: 2.65, slip: 1.14 },
+      { date: 'Dec 04', vol: 2.52, slip: 1.18 },
+      { date: 'Dec 06', vol: 2.84, slip: 1.02 },
+      { date: 'Dec 08', vol: 2.96, slip: 0.95 },
+      { date: 'Dec 10', vol: 3.12, slip: 0.89 }
+    ];
+
+    // 4. PRINT EDITION SPREADS (4 Curated Spreads)
+    const FLIP_SPREADS = [
+      {
+        left: `
+          <div>
+            <div class="font-mono text-[12px] uppercase tracking-widest text-slateInk border-b border-ink pb-2 mb-4 flex justify-between">
+              <span>ISSUE #42 · COVER</span>
+              <span>DEC 10, 2026</span>
+            </div>
+            <h2 class="font-display font-black text-4xl sm:text-5xl leading-none uppercase mb-3">THE SMIP DISPATCH</h2>
+            <p class="font-mono text-[12px] uppercase tracking-wider text-crimson font-semibold mb-6">MORNING EDITION · SOLANA MARKET INTELLIGENCE</p>
+            <div class="border-y-2 border-ink py-4 my-4">
+              <div class="font-mono text-[12px] text-slateInk uppercase mb-1">LEAD HEADLINE</div>
+              <h3 class="font-display font-bold text-2xl leading-tight">Solana DEX Volume Reaches $3.1B Quarterly High as Aggregator Routing Consolidates</h3>
+            </div>
+            <p class="text-[15px] leading-relaxed text-ink/90">
+              A curated, print-style digest of on-chain liquidity depth, validator MEV economics, and verifiable exit capacity across Solana's primary decentralized venues.
+            </p>
+          </div>
+          <div class="font-mono text-[12px] text-slateInk pt-4 border-t border-rule flex justify-between">
+            <span>PAGE 1</span>
+            <span>SMIP RESEARCH DESK</span>
+          </div>
+        `,
+        right: `
+          <div>
+            <div class="font-mono text-[12px] uppercase tracking-widest text-slateInk border-b border-ink pb-2 mb-4 flex justify-between">
+              <span>INSIDE THIS EDITION</span>
+              <span>EPOCH 714</span>
+            </div>
+            <ul class="space-y-4 font-serif">
+              <li class="border-b border-rule pb-3">
+                <div class="font-mono text-[12px] text-crimson font-semibold">SPREAD 02 · DATA BRIEF</div>
+                <div class="font-bold text-lg">74% Aggregator Dominance &amp; Slippage Compression</div>
+                <div class="text-[14px] text-slateInk">How smart-order routing reduced $50k exit costs by 53 bps.</div>
+              </li>
+              <li class="border-b border-rule pb-3">
+                <div class="font-mono text-[12px] text-ink font-semibold">SPREAD 03 · RISK TABLES</div>
+                <div class="font-bold text-lg">Exit Capacity Ledger: Deep vs. Thin Pools</div>
+                <div class="text-[14px] text-slateInk">Side-by-side comparison of $10k and $50k market sell impact.</div>
+              </li>
+              <li>
+                <div class="font-mono text-[12px] text-ink font-semibold">SPREAD 04 · WEEKLY SUMMARY</div>
+                <div class="font-bold text-lg">Validator MEV Tips &amp; Epoch 715 Watchlist</div>
+                <div class="text-[14px] text-slateInk">Key governance votes and concentrated liquidity cliff levels.</div>
+              </li>
+            </ul>
+          </div>
+          <div class="font-mono text-[12px] text-slateInk pt-4 border-t border-rule flex justify-between">
+            <span>RPC FINALITY: 412MS</span>
+            <span>PAGE 2</span>
+          </div>
+        `
+      },
+      {
+        left: `
+          <div>
+            <div class="font-mono text-[12px] uppercase tracking-widest text-slateInk border-b border-ink pb-2 mb-5">SPREAD 02 · LEAD DATA ANALYSIS</div>
+            <div class="grid grid-cols-2 gap-4 mb-6">
+              <div class="border border-ink p-3 bg-paperDark/50">
+                <div class="font-display font-black text-4xl sm:text-5xl text-ink leading-none">74%</div>
+                <div class="font-mono text-[12px] uppercase text-slateInk mt-2">VOLUME ROUTED VIA AGGREGATORS</div>
+              </div>
+              <div class="border border-ink p-3 bg-paperDark/50">
+                <div class="font-display font-black text-4xl sm:text-5xl text-crimson leading-none">$3.1B</div>
+                <div class="font-mono text-[12px] uppercase text-slateInk mt-2">24H SOLANA DEX TURNOVER</div>
+              </div>
+            </div>
+            <p class="drop-cap text-[15px] leading-relaxed">
+              Order-flow consolidation has structurally altered execution quality on Solana. Rather than hitting single AMM pools, institutional and retail wallets increasingly split trades across Raydium CLMM, Orca Whirlpools, and Meteora DLMM bins.
+            </p>
+          </div>
+          <div class="font-mono text-[12px] text-slateInk pt-4 border-t border-rule flex justify-between">
+            <span>PAGE 3</span>
+            <span>EVIDENCE-BACKED</span>
+          </div>
+        `,
+        right: `
+          <div>
+            <div class="font-mono text-[12px] uppercase tracking-widest text-slateInk border-b border-ink pb-2 mb-4">EXECUTION BENCHMARKS</div>
+            <p class="text-[15px] leading-relaxed mb-4">
+              Over the trailing 14-day window, median slippage for a $50,000 market sell across the top 15 tokens fell from 1.42% to 0.89%.
+            </p>
+            <div class="border border-ink p-3 bg-paperDark/40 font-mono text-[12px] space-y-2 tabular-nums">
+              <div class="flex justify-between border-b border-rule pb-1"><span>TOP-5 POOLS ($50K SELL)</span><span class="text-forest font-semibold">-0.16% TO -1.25%</span></div>
+              <div class="flex justify-between border-b border-rule pb-1"><span>MID-CAP POOLS ($50K SELL)</span><span class="text-ink font-semibold">-1.48% TO -2.40%</span></div>
+              <div class="flex justify-between"><span>LONG-TAIL POOLS ($50K SELL)</span><span class="text-crimson font-semibold">&gt; -6.40% RISK</span></div>
+            </div>
+          </div>
+          <div class="font-mono text-[12px] text-slateInk pt-4 border-t border-rule flex justify-between">
+            <span>SOURCE: SMIP RPC</span>
+            <span>PAGE 4</span>
+          </div>
+        `
+      },
+      {
+        left: `
+          <div>
+            <div class="font-mono text-[12px] uppercase tracking-widest text-slateInk border-b border-ink pb-2 mb-4">SPREAD 03 · LIQUIDITY &amp; EXIT RISK</div>
+            <h3 class="font-display font-bold text-2xl mb-3">Top Ecosystem Exit Capacity</h3>
+            <table class="w-full font-mono text-[12px] tabular-nums border-collapse">
+              <thead>
+                <tr class="border-b border-ink text-left">
+                  <th class="py-1">TOKEN</th>
+                  <th class="py-1 text-right">$10K SELL</th>
+                  <th class="py-1 text-right">$50K SELL</th>
+                  <th class="py-1 text-right">GRADE</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-rule">
+                <tr><td class="py-1.5 font-semibold">SOL</td><td class="text-right text-forest">-0.04%</td><td class="text-right text-forest">-0.16%</td><td class="text-right font-semibold">A+</td></tr>
+                <tr><td class="py-1.5 font-semibold">JUP</td><td class="text-right text-forest">-0.18%</td><td class="text-right">-0.72%</td><td class="text-right font-semibold">A</td></tr>
+                <tr><td class="py-1.5 font-semibold">BONK</td><td class="text-right text-forest">-0.29%</td><td class="text-right">-1.25%</td><td class="text-right font-semibold">A-</td></tr>
+                <tr><td class="py-1.5 font-semibold">JTO</td><td class="text-right">-0.31%</td><td class="text-right">-1.32%</td><td class="text-right font-semibold">B+</td></tr>
+                <tr><td class="py-1.5 font-semibold">DRIFT</td><td class="text-right text-crimson">-1.85%</td><td class="text-right text-crimson">-6.40%</td><td class="text-right font-semibold text-crimson">C</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="font-mono text-[12px] text-slateInk pt-4 border-t border-rule flex justify-between">
+            <span>PAGE 5</span>
+            <span>TABULAR LEDGER</span>
+          </div>
+        `,
+        right: `
+          <div>
+            <div class="font-mono text-[12px] uppercase tracking-widest text-slateInk border-b border-ink pb-2 mb-4">LIQUIDITY CLIFF ADVISORY</div>
+            <p class="text-[15px] leading-relaxed mb-4">
+              Concentrated liquidity providers tightened active tick ranges by 22% this week. While this improves quotes for retail-sized orders, large exits can exhaust active bins rapidly.
+            </p>
+            <div class="border-l-4 border-crimson pl-3 py-1 bg-crimson/5 text-[14px]">
+              <strong class="font-mono text-[12px] uppercase text-crimson block mb-1">DESK NOTE</strong>
+              Always verify $50k+ exit capacity in the interactive Financial Pages calculator before sizing positions in Grade B or C pools.
+            </div>
+          </div>
+          <div class="font-mono text-[12px] text-slateInk pt-4 border-t border-rule flex justify-between">
+            <span>SMIP RISK DESK</span>
+            <span>PAGE 6</span>
+          </div>
+        `
+      },
+      {
+        left: `
+          <div>
+            <div class="font-mono text-[12px] uppercase tracking-widest text-slateInk border-b border-ink pb-2 mb-4">SPREAD 04 · WEEKLY SUMMARY</div>
+            <h3 class="font-display font-bold text-2xl mb-3">Validator Economics &amp; Epoch 714</h3>
+            <p class="text-[15px] leading-relaxed mb-3">
+              Priority fees rose 14.2% epoch-over-epoch as arbitrage competition intensified around top DEX pairs. Jito MEV tips accounted for 38% of total validator block rewards.
+            </p>
+            <p class="text-[15px] leading-relaxed">
+              Network finality remained steady at 412ms with 4,210 average TPS across 432,000 audited slots.
+            </p>
+          </div>
+          <div class="font-mono text-[12px] text-slateInk pt-4 border-t border-rule flex justify-between">
+            <span>PAGE 7</span>
+            <span>EPOCH 714</span>
+          </div>
+        `,
+        right: `
+          <div>
+            <div class="font-mono text-[12px] uppercase tracking-widest text-slateInk border-b border-ink pb-2 mb-4">COLOPHON &amp; VERIFICATION</div>
+            <p class="text-[15px] leading-relaxed mb-4">
+              The SMIP Dispatch is published daily by the SMIP Research Desk. All reports are AI-assisted, human-reviewed, and validated against raw Solana RPC state.
+            </p>
+            <div class="border border-ink p-3 bg-paperDark/50 font-mono text-[12px] space-y-1">
+              <div>EDITION: MORNING EDITION (ISSUE #42)</div>
+              <div>PERMALINK: SMIP.IO/42</div>
+              <div>STATUS: EVIDENCE-ONLY · NO PREDICTIONS</div>
+            </div>
+          </div>
+          <div class="font-mono text-[12px] text-slateInk pt-4 border-t border-rule flex justify-between">
+            <span>END OF EDITION</span>
+            <span>PAGE 8</span>
+          </div>
+        `
+      }
+    ];
+
+    // 5. FULL REPORT CONTENT
+    const REPORTS = {
+      lead: {
+        tag: 'LEAD DISPATCH · ISSUE #42',
+        title: 'Solana DEX Volume Reaches $3.1B Quarterly High as Aggregator Routing Consolidates',
+        paragraphs: [
+          'Aggregate decentralized exchange turnover on Solana cleared $3.12 billion over the trailing 24-hour window, marking a quarterly peak driven primarily by concentrated liquidity pools on Raydium CLMM and Orca Whirlpools.',
+          'Unlike prior volume spikes characterized by fragmented long-tail memecoin turnover, 74% of current notional flow routed through smart-order aggregators into top-20 depth pairs. This structural shift reduced wasted gas on failed arbitrage transactions and improved quote consistency.',
+          'Median slippage on a standardized $50,000 market sell across top-15 ecosystem tokens compressed from 1.42% to 0.89% over the past 14 days. Outside the top 8 pools, however, $50k exit impact still exceeds 3.5%, underscoring the importance of checking pre-trade exit capacity.'
+        ]
+      },
+      validator: {
+        tag: 'BULLETIN · EPOCH 714 INFRASTRUCTURE',
+        title: 'Validator Economics & MEV Distribution in Epoch 714',
+        paragraphs: [
+          'Priority fee revenue across the top 50 stake-weighted validators rose 14.2% epoch-over-epoch, while Jito tip distribution accounted for 38% of total block rewards.',
+          'Our audit of 432,000 slots shows staking yield dispersion narrowing as smaller operators adopt automated MEV-boost clients. Median block finality held at 412ms throughout peak DEX volume windows.'
+        ]
+      },
+      liquidity: {
+        tag: 'WEEKLY REVIEW · POOL ARCHITECTURE',
+        title: 'Concentrated Liquidity Depth Across Top 50 Pools',
+        paragraphs: [
+          'Active liquidity providers narrowed tick ranges by an average of 22% following lower realized volatility in SOL/USDC. Capital efficiency improved for sub-$25k swaps, lowering effective spread by 4–7 basis points.',
+          'However, out-of-range cliff risk increased sharply for mid-cap governance tokens during rapid 5% price swings. Traders executing $50k+ clips should utilize split-routing or inspect the Financial Pages Exit Capacity Calculator.'
+        ]
+      }
+    };
+
+    // APPLICATION STATE
+    let activeToken = TOKENS[0];
+    let currentExitSize = 10000;
+    let sortState = { col: 'vol24h', dir: 'desc' };
+    let currentSpreadIndex = 0;
+    let flipZoomed = false;
+
+    // REALISTIC PAGE-CURL ENGINE STATE
+    let paperSoundEnabled = true;
+    let audioCtx = null;
+    const curlState = {
+      active: false,
+      mode: 'idle', // 'idle' | 'peek' | 'drag' | 'anim'
+      dir: 1,       // 1 = forward (right page), -1 = backward (left page)
+      corner: 'br', // 'br' | 'tr' | 'bl' | 'tl'
+      p: { x: 0, y: 0 },
+      rafId: null,
+      dragStartX: 0,
+      dragStartY: 0,
+      dragStartTime: 0
+    };
+
+    // =========================================================
+    // FORMATTING & TOAST UTILITIES
+    // =========================================================
+    function formatPrice(p) {
+      if (p < 0.001) return '$' + p.toFixed(6);
+      if (p < 1) return '$' + p.toFixed(4);
+      return '$' + p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function formatCompactUsd(val) {
+      if (val >= 1e9) return '$' + (val / 1e9).toFixed(2) + 'B';
+      if (val >= 1e6) return '$' + (val / 1e6).toFixed(1) + 'M';
+      if (val >= 1e3) return '$' + (val / 1e3).toFixed(1) + 'K';
+      return '$' + val.toFixed(2);
+    }
+
+    function formatChangeBadge(chg) {
+      const isUp = chg >= 0;
+      const cls = isUp ? 'text-forest font-semibold' : 'text-crimson font-semibold';
+      const arrow = isUp ? '▲' : '▼';
+      const sign = isUp ? '+' : '';
+      return `<span class="${cls}">${arrow} ${sign}${chg.toFixed(2)}%</span>`;
+    }
+
+    function showToast(message) {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      el.className = 'pointer-events-auto bg-ink text-paper border-2 border-paper px-4 py-2.5 shadow-xl font-mono text-[12px] max-w-sm transition-opacity duration-300';
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 300);
+      }, 2800);
+    }
+
+    // =========================================================
+    // NAVIGATION & MINT SEARCH
+    // =========================================================
+    function switchView(viewName) {
+      const views = ['front', 'financial', 'dispatches'];
+      views.forEach(v => {
+        const panel = document.getElementById(`view-${v}`);
+        const btn = document.getElementById(`nav-${v}`);
+        if (v === viewName) {
+          panel.classList.remove('hidden');
+          btn.classList.add('nav-tab-active');
+          btn.classList.remove('bg-paper', 'text-ink');
+        } else {
+          panel.classList.add('hidden');
+          btn.classList.remove('nav-tab-active');
+          btn.classList.add('bg-paper', 'text-ink');
+        }
+      });
+    }
+
+    function inspectToken(symbolOrMint) {
+      const query = symbolOrMint.trim().toLowerCase();
+      const found = TOKENS.find(t =>
+        t.symbol.toLowerCase() === query ||
+        t.name.toLowerCase().includes(query) ||
+        t.mint.toLowerCase() === query
+      );
+
+      if (found) {
+        activeToken = found;
+        renderDossier();
+        switchView('financial');
+        showToast(`Loaded liquidity & exit audit for ${found.symbol} (${found.status}).`);
+      } else {
+        showToast(`Mint not in top-8 curated cache. Showing closest liquid pair (SOL).`);
+        activeToken = TOKENS[0];
+        renderDossier();
+        switchView('financial');
+      }
+    }
+
+    function handleMintSearch(e) {
+      e.preventDefault();
+      const input = document.getElementById('mint-search-input');
+      if (!input.value.trim()) {
+        showToast('Enter a Solana mint address or token symbol (e.g., SOL, JUP, DRIFT).');
+        return;
+      }
+      inspectToken(input.value);
+    }
+
+    // =========================================================
+    // RENDER TICKER, FRONT LEDGER, CHART & DISPATCHES
+    // =========================================================
+    function renderTicker() {
+      const strip = document.getElementById('ticker-strip');
+      const items = TOKENS.map(t => `
+        <button onclick="inspectToken('${t.symbol}')" class="inline-flex items-center gap-1.5 hover:underline cursor-pointer">
+          <span class="font-semibold text-ink">${t.symbol}</span>
+          <span class="text-ink">${formatPrice(t.price)}</span>
+          ${formatChangeBadge(t.change24h)}
+        </button>
+      `).join('<span class="text-rule">·</span>');
+
+      strip.innerHTML = `${items}<span class="text-rule">·</span><span>24H DEX VOL: <strong class="text-ink">$3.12B</strong></span>`;
+    }
+
+    function renderFrontLedger() {
+      const tbody = document.getElementById('front-ledger-body');
+      tbody.innerHTML = TOKENS.slice(0, 6).map(t => {
+        const impactCls = t.impact10k > 1.0 ? 'text-crimson font-semibold' : (t.impact10k <= 0.2 ? 'text-forest font-semibold' : 'text-ink');
+        return `
+          <tr onclick="inspectToken('${t.symbol}')" class="hover:bg-paperDark/70 cursor-pointer transition-colors">
+            <td class="py-1.5 font-semibold text-ink">${t.symbol}</td>
+            <td class="py-1.5 text-right text-ink">${formatPrice(t.price)}</td>
+            <td class="py-1.5 text-right">${formatChangeBadge(t.change24h)}</td>
+            <td class="py-1.5 text-right ${impactCls}">-${t.impact10k.toFixed(2)}%</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderFrontDispatches() {
+      const list = document.getElementById('front-dispatches-list');
+      list.innerHTML = DISPATCHES.slice(0, 3).map(d => `
+        <div class="pt-2.5 first:pt-0">
+          <div class="flex items-center justify-between font-mono text-[11px] text-slateInk mb-0.5">
+            <span class="uppercase font-semibold text-crimson">${d.category}</span>
+            <span>${d.time}</span>
+          </div>
+          <p class="text-[14px] leading-snug text-ink font-medium">${d.headline}</p>
+        </div>
+      `).join('');
+    }
+
+    function renderLeadChart() {
+      const svg = document.getElementById('lead-duotone-chart');
+      const readout = document.getElementById('chart-hover-readout');
+      const width = 680;
+      const height = 220;
+      const padLeft = 42;
+      const padRight = 42;
+      const padTop = 18;
+      const padBottom = 28;
+      const plotW = width - padLeft - padRight;
+      const plotH = height - padTop - padBottom;
+
+      const maxVol = 3.5;
+      const maxSlip = 2.0;
+      const stepX = plotW / CHART_DATA.length;
+      const barW = stepX * 0.56;
+
+      let markup = '';
+
+      // Horizontal Grid Rules
+      [0, 1.0, 2.0, 3.0].forEach(v => {
+        const y = padTop + plotH - (v / maxVol) * plotH;
+        markup += `<line x1="${padLeft}" y1="${y}" x2="${width - padRight}" y2="${y}" stroke="var(--rule-light)" stroke-dasharray="3,3" stroke-width="1" />`;
+        markup += `<text x="${padLeft - 6}" y="${y + 4}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--ink-muted)">$${v.toFixed(1)}B</text>`;
+      });
+
+      // Bars + Slippage Polyline Points
+      const linePoints = [];
+      CHART_DATA.forEach((d, idx) => {
+        const cx = padLeft + idx * stepX + stepX / 2;
+        const barH = (d.vol / maxVol) * plotH;
+        const barY = padTop + plotH - barH;
+        const slipY = padTop + plotH - (d.slip / maxSlip) * plotH;
+        linePoints.push(`${cx.toFixed(1)},${slipY.toFixed(1)}`);
+
+        markup += `
+          <g class="cursor-pointer group" data-idx="${idx}">
+            <rect x="${(cx - barW / 2).toFixed(1)}" y="${barY.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" fill="var(--ink-primary)" opacity="0.86" />
+            <rect x="${(cx - stepX / 2).toFixed(1)}" y="${padTop}" width="${stepX.toFixed(1)}" height="${plotH}" fill="transparent" />
+            ${idx % 2 === 0 ? `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--ink-muted)">${d.date}</text>` : ''}
+          </g>
+        `;
+      });
+
+      // Crimson Slippage Line
+      markup += `<polyline fill="none" stroke="var(--accent-crimson)" stroke-width="2.5" points="${linePoints.join(' ')}" />`;
+      linePoints.forEach(pt => {
+        const [x, y] = pt.split(',');
+        markup += `<circle cx="${x}" cy="${y}" r="3.5" fill="var(--bg-paper)" stroke="var(--accent-crimson)" stroke-width="2" />`;
+      });
+
+      svg.innerHTML = markup;
+
+      // Interactive Hover Readout
+      svg.querySelectorAll('g[data-idx]').forEach(g => {
+        g.addEventListener('mouseenter', () => {
+          const d = CHART_DATA[Number(g.getAttribute('data-idx'))];
+          readout.textContent = `${d.date}: $${d.vol.toFixed(2)}B VOL · -${d.slip.toFixed(2)}% $50K SLIPPAGE`;
+        });
+      });
+    }
+
+    // =========================================================
+    // FINANCIAL PAGES: DOSSIER, EXIT CALCULATOR & SORTABLE TABLE
+    // =========================================================
+    function renderDossier() {
+      const t = activeToken;
+      document.getElementById('dossier-title').textContent = `${t.name} (${t.symbol})`;
+      const gradeBadge = document.getElementById('dossier-grade');
+      gradeBadge.textContent = `GRADE ${t.grade} · ${t.status}`;
+      gradeBadge.className = t.status === 'THIN'
+        ? 'font-mono text-[13px] font-semibold px-2.5 py-0.5 bg-crimson text-paper'
+        : 'font-mono text-[13px] font-semibold px-2.5 py-0.5 bg-ink text-paper';
+
+      document.getElementById('dossier-mint').textContent = t.mint;
+      document.getElementById('dossier-price').textContent = formatPrice(t.price);
+      document.getElementById('dossier-change').innerHTML = formatChangeBadge(t.change24h);
+      document.getElementById('dossier-vol').textContent = formatCompactUsd(t.vol24h);
+      document.getElementById('dossier-liq').textContent = formatCompactUsd(t.liquidity);
+      document.getElementById('dossier-route').textContent = t.route;
+      document.getElementById('calc-symbol-label').textContent = t.symbol;
+
+      updateExitCalculation();
+      renderFullLedger();
+    }
+
+    function setExitPreset(amount) {
+      currentExitSize = amount;
+      document.getElementById('custom-exit-input').value = amount;
+      [1000, 10000, 50000, 250000].forEach(val => {
+        const btn = document.getElementById(`preset-${val}`);
+        if (val === amount) {
+          btn.className = 'py-1.5 border border-ink bg-ink text-paper font-semibold transition-colors';
+        } else {
+          btn.className = 'py-1.5 border border-ink bg-paper hover:bg-ink hover:text-paper font-semibold transition-colors';
+        }
+      });
+      updateExitCalculation();
+    }
+
+    function handleCustomExitInput(raw) {
+      const parsed = Math.max(0, Number(raw) || 0);
+      currentExitSize = parsed;
+      [1000, 10000, 50000, 250000].forEach(val => {
+        const btn = document.getElementById(`preset-${val}`);
+        btn.className = 'py-1.5 border border-ink bg-paper hover:bg-ink hover:text-paper font-semibold transition-colors';
+      });
+      updateExitCalculation();
+    }
+
+    function updateExitCalculation() {
+      const t = activeToken;
+      const usd = currentExitSize;
+      // Realistic non-linear slippage model anchored to verified $10k and $50k benchmarks
+      const ratio = usd / 10000;
+      const estPct = usd <= 0 ? 0 : Math.min(45, t.impact10k * Math.pow(ratio, 0.88));
+      const costUsd = usd * (estPct / 100);
+      const netUsd = Math.max(0, usd - costUsd);
+
+      const pctEl = document.getElementById('calc-impact-pct');
+      const advEl = document.getElementById('calc-advisory');
+
+      pctEl.textContent = `-${estPct.toFixed(2)}%`;
+      document.getElementById('calc-impact-usd').textContent = `-$${costUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      document.getElementById('calc-net-usd').textContent = `$${netUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+      if (estPct < 0.5) {
+        pctEl.className = 'font-bold text-forest';
+        advEl.className = 'text-[12px] pt-1 font-semibold text-forest uppercase';
+        advEl.textContent = '✓ DEEP LIQUIDITY — SINGLE-CLIP EXECUTION SAFE';
+      } else if (estPct < 2.0) {
+        pctEl.className = 'font-bold text-ink';
+        advEl.className = 'text-[12px] pt-1 font-semibold text-ink uppercase';
+        advEl.textContent = '▲ MODERATE IMPACT — CONSIDER 2–3 SPLIT CLIPS';
+      } else {
+        pctEl.className = 'font-bold text-crimson';
+        advEl.className = 'text-[12px] pt-1 font-semibold text-crimson uppercase';
+        advEl.textContent = '▼ HIGH IMPACT — USE JUPITER DCA / TWAP ROUTING';
+      }
+    }
+
+    function sortLedger(col) {
+      if (sortState.col === col) {
+        sortState.dir = sortState.dir === 'asc' ? 'desc' : 'asc';
+      } else {
+        sortState.col = col;
+        sortState.dir = col === 'symbol' || col === 'grade' ? 'asc' : 'desc';
+      }
+      renderFullLedger();
+    }
+
+    function renderFullLedger() {
+      const sorted = [...TOKENS].sort((a, b) => {
+        const valA = a[sortState.col];
+        const valB = b[sortState.col];
+        if (typeof valA === 'string') {
+          return sortState.dir === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        }
+        return sortState.dir === 'asc' ? valA - valB : valB - valA;
+      });
+
+      const tbody = document.getElementById('full-ledger-body');
+      tbody.innerHTML = sorted.map(t => {
+        const isSelected = t.symbol === activeToken.symbol;
+        const rowBg = isSelected ? 'bg-paperDark font-medium' : 'hover:bg-paperDark/50';
+        const imp10Cls = t.impact10k > 1.0 ? 'text-crimson font-semibold' : (t.impact10k <= 0.2 ? 'text-forest font-semibold' : '');
+        const imp50Cls = t.impact50k > 3.0 ? 'text-crimson font-semibold' : (t.impact50k <= 0.8 ? 'text-forest font-semibold' : '');
+        const gradeCls = t.grade === 'C' ? 'text-crimson font-bold' : 'font-bold text-ink';
+
+        return `
+          <tr onclick="inspectToken('${t.symbol}')" class="${rowBg} cursor-pointer transition-colors">
+            <td class="py-2.5 px-3">
+              <span class="font-bold text-ink">${t.symbol}</span>
+              <span class="text-slateInk ml-1.5 hidden sm:inline">${t.name}</span>
+            </td>
+            <td class="py-2.5 px-3 text-right">${formatPrice(t.price)}</td>
+            <td class="py-2.5 px-3 text-right">${formatChangeBadge(t.change24h)}</td>
+            <td class="py-2.5 px-3 text-right">${formatCompactUsd(t.vol24h)}</td>
+            <td class="py-2.5 px-3 text-right">${formatCompactUsd(t.liquidity)}</td>
+            <td class="py-2.5 px-3 text-right ${imp10Cls}">-${t.impact10k.toFixed(2)}%</td>
+            <td class="py-2.5 px-3 text-right ${imp50Cls}">-${t.impact50k.toFixed(2)}%</td>
+            <td class="py-2.5 px-3 text-right ${gradeCls}">${t.grade}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function copyActiveMint() {
+      const temp = document.createElement('textarea');
+      temp.value = activeToken.mint;
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        document.execCommand('copy');
+        showToast(`Copied ${activeToken.symbol} mint address to clipboard.`);
+      } catch (e) {
+        showToast(`Mint: ${activeToken.mint}`);
+      }
+      document.body.removeChild(temp);
+    }
+
+    function clipActiveToken() {
+      const t = activeToken;
+      openClippingModal({
+        headline: `${t.name.toUpperCase()} (${t.symbol}) LIQUIDITY & EXIT AUDIT — GRADE ${t.grade} (${t.status})`,
+        stat: `SPOT ${formatPrice(t.price)} · DEPTH ${formatCompactUsd(t.liquidity)}`,
+        impact: `$10k Sell: -${t.impact10k.toFixed(2)}% | $50k: -${t.impact50k.toFixed(2)}%`,
+        issue: `ISSUE #42 · ${t.symbol} DOSSIER`
+      });
+    }
+
+    // =========================================================
+    // WIRE DISPATCHES FILTERING
+    // =========================================================
+    function filterDispatches(category) {
+      ['All', 'Liquidity Shifts', 'Whale Flows', 'Governance'].forEach(cat => {
+        const btn = document.getElementById(`filter-${cat}`);
+        if (!btn) return;
+        if (cat === category) {
+          btn.className = 'px-3 py-1 border border-ink bg-ink text-paper font-semibold uppercase';
+        } else {
+          btn.className = 'px-3 py-1 border border-ink bg-paper text-ink hover:bg-paperDark font-semibold uppercase';
+        }
+      });
+
+      const items = category === 'All'
+        ? DISPATCHES
+        : DISPATCHES.filter(d => d.category === category);
+
+      const container = document.getElementById('dispatches-feed-list');
+      container.innerHTML = items.map(d => `
+        <article class="py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2 font-mono text-[12px]">
+              <span class="font-semibold text-ink">${d.time}</span>
+              <span class="text-rule">|</span>
+              <span class="uppercase font-semibold text-crimson">${d.category}</span>
+              <button onclick="inspectToken('${d.token}')" class="px-2 py-0.5 border border-ink bg-paperDark/60 hover:bg-ink hover:text-paper font-semibold transition-colors">
+                ${d.token} DOSSIER →
+              </button>
+            </div>
+            <h3 class="font-serif font-semibold text-lg text-ink leading-snug">${d.headline}</h3>
+            <p class="font-mono text-[12px] text-slateInk">${d.detail}</p>
+          </div>
+        </article>
+      `).join('');
+    }
+
+    // =========================================================
+    // REALISTIC BOOK / GAZETTE PAGE-CURL ENGINE
+    // =========================================================
+    function togglePaperSound() {
+      paperSoundEnabled = !paperSoundEnabled;
+      document.getElementById('flip-sound-btn').textContent = `Paper Sound: ${paperSoundEnabled ? 'On' : 'Off'}`;
+    }
+
+    function toggleFlipZoom() {
+      flipZoomed = !flipZoomed;
+      const wrapper = document.getElementById('flip-stage-wrapper');
+      const btn = document.getElementById('flip-zoom-btn');
+      if (flipZoomed) {
+        wrapper.style.transform = 'scale(1.12)';
+        btn.textContent = 'Zoom: 112%';
+      } else {
+        wrapper.style.transform = 'scale(1)';
+        btn.textContent = 'Zoom: 100%';
+      }
+    }
+
+    function playPaperRustle() {
+      if (!paperSoundEnabled) return;
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+        if (!audioCtx) audioCtx = new AudioContextClass();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        const duration = 0.24;
+        const sampleRate = audioCtx.sampleRate;
+        const bufferSize = Math.floor(sampleRate * duration);
+        const buffer = audioCtx.createBuffer(1, bufferSize, sampleRate);
+        const data = buffer.getChannelData(0);
+
+        let b0 = 0, b1 = 0, b2 = 0;
+        for (let i = 0; i < bufferSize; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.997 * b0 + white * 0.029;
+          b1 = 0.985 * b1 + white * 0.032;
+          b2 = 0.950 * b2 + white * 0.048;
+          const env = Math.sin((i / bufferSize) * Math.PI);
+          data[i] = (b0 + b1 + b2 + white * 0.08) * env * 0.14;
+        }
+
+        const source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1400, audioCtx.currentTime);
+        filter.Q.setValueAtTime(0.9, audioCtx.currentTime);
+
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.01, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0.28, audioCtx.currentTime + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+        source.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+        source.start();
+      } catch (e) {
+        // Ignore audio policy restrictions silently
+      }
+    }
+
+    function openFlipModal() {
+      document.getElementById('flip-modal').classList.remove('hidden');
+      resetCurlLayers();
+      renderFlipSpread();
+    }
+
+    function closeFlipModal() {
+      if (curlState.rafId) cancelAnimationFrame(curlState.rafId);
+      resetCurlLayers();
+      flipZoomed = false;
+      document.getElementById('flip-stage-wrapper').style.transform = 'scale(1)';
+      document.getElementById('flip-zoom-btn').textContent = 'Zoom: 100%';
+      document.getElementById('flip-modal').classList.add('hidden');
+    }
+
+    function getBookMetrics() {
+      const book = document.getElementById('flip-book');
+      const rect = book.getBoundingClientRect();
+      return { W: rect.width, H: rect.height, pw: rect.width / 2, rect };
+    }
+
+    function getCornerHome(corner, W, H) {
+      if (corner === 'br') return { x: W, y: H };
+      if (corner === 'tr') return { x: W, y: 0 };
+      if (corner === 'bl') return { x: 0, y: H };
+      return { x: 0, y: 0 };
+    }
+
+    // Clamp dragged point P to physical spine circle constraints so paper never tears
+    function clampToSpine(px, py, corner, W, H) {
+      const pw = W / 2;
+      const isBottom = corner === 'br' || corner === 'bl';
+      const spineNear = { x: pw, y: isBottom ? H : 0 };
+      const spineFar = { x: pw, y: isBottom ? 0 : H };
+
+      let dx = px - spineNear.x;
+      let dy = py - spineNear.y;
+      let dist = Math.hypot(dx, dy);
+      if (dist > pw - 0.5) {
+        const scale = (pw - 0.5) / dist;
+        px = spineNear.x + dx * scale;
+        py = spineNear.y + dy * scale;
+      }
+
+      const maxFar = Math.hypot(pw, H) - 0.5;
+      dx = px - spineFar.x;
+      dy = py - spineFar.y;
+      dist = Math.hypot(dx, dy);
+      if (dist > maxFar) {
+        const scale = maxFar / dist;
+        px = spineFar.x + dx * scale;
+        py = spineFar.y + dy * scale;
+      }
+
+      return { x: px, y: py };
+    }
+
+    // Sutherland-Hodgman polygon clipping against half-plane: (Q - M) · N <= 0
+    function clipPolygonHalfPlane(poly, M, N) {
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const A = poly[i];
+        const B = poly[(i + 1) % poly.length];
+        const dA = (A.x - M.x) * N.x + (A.y - M.y) * N.y;
+        const dB = (B.x - M.x) * N.x + (B.y - M.y) * N.y;
+        const inA = dA <= 0;
+        const inB = dB <= 0;
+
+        if (inA && inB) {
+          out.push(B);
+        } else if (inA && !inB) {
+          const t = dA / (dA - dB);
+          out.push({ x: A.x + t * (B.x - A.x), y: A.y + t * (B.y - A.y) });
+        } else if (!inA && inB) {
+          const t = dA / (dA - dB);
+          out.push({ x: A.x + t * (B.x - A.x), y: A.y + t * (B.y - A.y) });
+          out.push(B);
+        }
+      }
+      return out;
+    }
+
+    function prepareCurlLayers(dir) {
+      const targetIdx = currentSpreadIndex + dir;
+      if (targetIdx < 0 || targetIdx >= FLIP_SPREADS.length) return false;
+
+      const revealLayer = document.getElementById('flip-reveal-layer');
+      const revealContent = document.getElementById('flip-reveal-content');
+      const curlLayer = document.getElementById('flip-curl-layer');
+      const curlContent = document.getElementById('flip-curl-content');
+
+      if (dir === 1) {
+        revealLayer.style.left = '50%';
+        revealContent.innerHTML = FLIP_SPREADS[targetIdx].right;
+        curlContent.innerHTML = FLIP_SPREADS[targetIdx].left;
+      } else {
+        revealLayer.style.left = '0%';
+        revealContent.innerHTML = FLIP_SPREADS[targetIdx].left;
+        curlContent.innerHTML = FLIP_SPREADS[targetIdx].right;
+      }
+
+      revealLayer.classList.remove('hidden');
+      curlLayer.classList.remove('hidden');
+      return true;
+    }
+
+    function resetCurlLayers() {
+      curlState.active = false;
+      curlState.mode = 'idle';
+      document.getElementById('flip-reveal-layer').classList.add('hidden');
+      document.getElementById('flip-curl-layer').classList.add('hidden');
+    }
+
+    // Core Geometry Renderer: updates fold-line clipping, rotated back-page, and dynamic curvature lighting
+    function renderCurlGeometry(rawPx, rawPy) {
+      const { W, H, pw } = getBookMetrics();
+      if (W <= 0 || H <= 0) return;
+
+      const C = getCornerHome(curlState.corner, W, H);
+      const P = clampToSpine(rawPx, rawPy, curlState.corner, W, H);
+      curlState.p = P;
+
+      const dx = P.x - C.x;
+      const dy = P.y - C.y;
+      const dist = Math.hypot(dx, dy);
+
+      const revealLayer = document.getElementById('flip-reveal-layer');
+      const curlLayer = document.getElementById('flip-curl-layer');
+      const curlPage = document.getElementById('flip-curl-page');
+      const underShadow = document.getElementById('flip-under-shadow');
+      const curlShading = document.getElementById('flip-curl-shading');
+
+      if (dist < 1.5) {
+        revealLayer.style.clipPath = 'polygon(0 0, 0 0, 0 0)';
+        curlLayer.style.clipPath = 'polygon(0 0, 0 0, 0 0)';
+        return;
+      }
+
+      const M = { x: (C.x + P.x) / 2, y: (C.y + P.y) / 2 };
+      const N = { x: dx / dist, y: dy / dist };
+
+      const pageRect = curlState.dir === 1
+        ? [{ x: pw, y: 0 }, { x: W, y: 0 }, { x: W, y: H }, { x: pw, y: H }]
+        : [{ x: 0, y: 0 }, { x: pw, y: 0 }, { x: pw, y: H }, { x: 0, y: H }];
+
+      const polyReveal = clipPolygonHalfPlane(pageRect, M, N);
+      if (polyReveal.length < 3) {
+        revealLayer.style.clipPath = 'polygon(0 0, 0 0, 0 0)';
+        curlLayer.style.clipPath = 'polygon(0 0, 0 0, 0 0)';
+        return;
+      }
+
+      const offsetX = curlState.dir === 1 ? pw : 0;
+      const revealClip = polyReveal
+        .map(pt => `${(((pt.x - offsetX) / pw) * 100).toFixed(2)}% ${((pt.y / H) * 100).toFixed(2)}%`)
+        .join(', ');
+      revealLayer.style.clipPath = `polygon(${revealClip})`;
+
+      const polyCurl = polyReveal.map(pt => {
+        const d = (pt.x - M.x) * N.x + (pt.y - M.y) * N.y;
+        return { x: pt.x - 2 * d * N.x, y: pt.y - 2 * d * N.y };
+      });
+      const curlClip = polyCurl
+        .map(pt => `${((pt.x / W) * 100).toFixed(2)}% ${((pt.y / H) * 100).toFixed(2)}%`)
+        .join(', ');
+      curlLayer.style.clipPath = `polygon(${curlClip})`;
+
+      const theta = Math.atan2(dy, dx);
+      const isBottom = curlState.corner === 'br' || curlState.corner === 'bl';
+      const localCornerY = isBottom ? H : 0;
+      let localCornerX, alpha;
+
+      if (curlState.dir === 1) {
+        localCornerX = 0;
+        alpha = 2 * (theta - Math.PI);
+      } else {
+        localCornerX = pw;
+        alpha = 2 * theta;
+      }
+
+      const alphaDeg = (alpha * 180) / Math.PI;
+      curlPage.style.transform = `translate(${P.x}px, ${P.y}px) rotate(${alphaDeg}deg) translate(${-localCornerX}px, ${-localCornerY}px)`;
+
+      const liftRatio = Math.sin(Math.min(1, dist / W) * Math.PI);
+      const shadowIntensity = 0.08 + liftRatio * 0.24;
+
+      const gradAngleDeg = (Math.atan2(N.y, N.x) * 180) / Math.PI + 90;
+      const projM = M.x * N.x + M.y * N.y;
+
+      const centerProj = (W / 2) * N.x + (H / 2) * N.y;
+      const gradLen = Math.abs(W * N.x) + Math.abs(H * N.y);
+      const foldPosPx = gradLen / 2 + (projM - centerProj);
+      const curveWidth = Math.max(22, Math.min(72, dist * 0.28));
+
+      curlShading.style.background = `linear-gradient(${gradAngleDeg.toFixed(1)}deg,
+        rgba(20, 20, 19, 0) ${Math.max(0, foldPosPx - 2).toFixed(1)}px,
+        rgba(20, 20, 19, ${(shadowIntensity * 0.95).toFixed(3)}) ${foldPosPx.toFixed(1)}px,
+        rgba(255, 252, 245, ${(0.22 + liftRatio * 0.25).toFixed(3)}) ${(foldPosPx + curveWidth * 0.35).toFixed(1)}px,
+        rgba(20, 20, 19, ${(shadowIntensity * 0.32).toFixed(3)}) ${(foldPosPx + curveWidth).toFixed(1)}px,
+        rgba(20, 20, 19, 0) ${(foldPosPx + curveWidth * 1.9).toFixed(1)}px
+      )`;
+
+      const revCenterX = offsetX + pw / 2;
+      const revCenterProj = revCenterX * N.x + (H / 2) * N.y;
+      const revGradLen = Math.abs(pw * N.x) + Math.abs(H * N.y);
+      const revFoldPosPx = revGradLen / 2 + (projM - revCenterProj);
+      const castWidth = Math.max(18, Math.min(68, dist * 0.22));
+
+      underShadow.style.background = `linear-gradient(${(gradAngleDeg + 180).toFixed(1)}deg,
+        rgba(20, 20, 19, 0) ${Math.max(0, revGradLen - revFoldPosPx - 2).toFixed(1)}px,
+        rgba(20, 20, 19, ${(shadowIntensity * 1.15).toFixed(3)}) ${(revGradLen - revFoldPosPx).toFixed(1)}px,
+        rgba(20, 20, 19, ${(shadowIntensity * 0.35).toFixed(3)}) ${(revGradLen - revFoldPosPx + castWidth * 0.45).toFixed(1)}px,
+        rgba(20, 20, 19, 0) ${(revGradLen - revFoldPosPx + castWidth).toFixed(1)}px
+      )`;
+    }
+
+    // Organic Curved Bezier Arc Animation
+    function animateCurlTo(destX, destY, arcLiftY, durationMs, onComplete) {
+      if (curlState.rafId) cancelAnimationFrame(curlState.rafId);
+      const startX = curlState.p.x;
+      const startY = curlState.p.y;
+      const ctrlX = (startX + destX) / 2;
+      const ctrlY = (startY + destY) / 2 + arcLiftY;
+      const startTime = performance.now();
+
+      function step(now) {
+        const rawT = Math.min(1, (now - startTime) / durationMs);
+        const t = 1 - Math.pow(1 - rawT, 3);
+        const inv = 1 - t;
+        const x = inv * inv * startX + 2 * inv * t * ctrlX + t * t * destX;
+        const y = inv * inv * startY + 2 * inv * t * ctrlY + t * t * destY;
+
+        renderCurlGeometry(x, y);
+
+        if (rawT < 1) {
+          curlState.rafId = requestAnimationFrame(step);
+        } else {
+          curlState.rafId = null;
+          if (onComplete) onComplete();
+        }
+      }
+      curlState.rafId = requestAnimationFrame(step);
+    }
+
+    function turnPage(dir, preferredCorner) {
+      const nextIdx = currentSpreadIndex + dir;
+      if (nextIdx < 0 || nextIdx >= FLIP_SPREADS.length) return;
+      if (curlState.mode === 'anim') return;
+
+      const { W, H } = getBookMetrics();
+      const corner = preferredCorner || (dir === 1 ? 'br' : 'bl');
+
+      if (!curlState.active || curlState.dir !== dir) {
+        curlState.dir = dir;
+        curlState.corner = corner;
+        curlState.active = true;
+        prepareCurlLayers(dir);
+        const home = getCornerHome(corner, W, H);
+        curlState.p = { x: home.x + (dir === 1 ? -4 : 4), y: home.y + (corner.startsWith('b') ? -4 : 4) };
+      }
+
+      curlState.mode = 'anim';
+      playPaperRustle();
+
+      const destX = dir === 1 ? 0 : W;
+      const destY = corner.startsWith('b') ? H : 0;
+      const arcLiftY = corner.startsWith('b') ? -H * 0.22 : H * 0.22;
+
+      animateCurlTo(destX, destY, arcLiftY, 540, () => {
+        currentSpreadIndex = nextIdx;
+        resetCurlLayers();
+        renderFlipSpread();
+      });
+    }
+
+    function renderFlipSpread() {
+      const spread = FLIP_SPREADS[currentSpreadIndex];
+      document.getElementById('flip-left-page').innerHTML = spread.left;
+      document.getElementById('flip-right-page').innerHTML = spread.right;
+      document.getElementById('flip-page-indicator').textContent = `SPREAD ${currentSpreadIndex + 1} OF ${FLIP_SPREADS.length}`;
+      document.getElementById('flip-prev-btn').disabled = currentSpreadIndex === 0;
+      document.getElementById('flip-next-btn').disabled = currentSpreadIndex === FLIP_SPREADS.length - 1;
+
+      const leftStack = document.getElementById('flip-stack-left');
+      const rightStack = document.getElementById('flip-stack-right');
+      const total = FLIP_SPREADS.length;
+      if (leftStack && rightStack) {
+        leftStack.style.width = `${3 + currentSpreadIndex * 3.5}px`;
+        rightStack.style.width = `${3 + (total - 1 - currentSpreadIndex) * 3.5}px`;
+      }
+
+      const canPrev = currentSpreadIndex > 0;
+      const canNext = currentSpreadIndex < total - 1;
+      document.getElementById('hotspot-tl').style.display = canPrev ? 'block' : 'none';
+      document.getElementById('hotspot-bl').style.display = canPrev ? 'block' : 'none';
+      document.getElementById('hotspot-tr').style.display = canNext ? 'block' : 'none';
+      document.getElementById('hotspot-br').style.display = canNext ? 'block' : 'none';
+
+      const dots = document.getElementById('flip-dots');
+      dots.innerHTML = FLIP_SPREADS.map((_, i) => `
+        <span class="w-2.5 h-2.5 border border-[#F4F0E6] ${i === currentSpreadIndex ? 'bg-[#F4F0E6]' : 'bg-transparent'}"></span>
+      `).join('');
+    }
+
+    function initFlipBookInteractions() {
+      const corners = [
+        { id: 'hotspot-br', corner: 'br', dir: 1 },
+        { id: 'hotspot-tr', corner: 'tr', dir: 1 },
+        { id: 'hotspot-bl', corner: 'bl', dir: -1 },
+        { id: 'hotspot-tl', corner: 'tl', dir: -1 }
+      ];
+
+      corners.forEach(({ id, corner, dir }) => {
+        const el = document.getElementById(id);
+
+        el.addEventListener('mouseenter', () => {
+          if (curlState.mode !== 'idle') return;
+          if (!prepareCurlLayers(dir)) return;
+
+          const { W, H } = getBookMetrics();
+          const home = getCornerHome(corner, W, H);
+          curlState.active = true;
+          curlState.mode = 'peek';
+          curlState.dir = dir;
+          curlState.corner = corner;
+          curlState.p = { x: home.x, y: home.y };
+
+          const peekX = home.x + (dir === 1 ? -56 : 56);
+          const peekY = home.y + (corner.startsWith('b') ? -42 : 42);
+          animateCurlTo(peekX, peekY, 0, 210);
+        });
+
+        el.addEventListener('mouseleave', () => {
+          if (curlState.mode !== 'peek') return;
+          const { W, H } = getBookMetrics();
+          const home = getCornerHome(corner, W, H);
+          animateCurlTo(home.x, home.y, 0, 190, () => {
+            if (curlState.mode === 'peek') resetCurlLayers();
+          });
+        });
+
+        el.addEventListener('pointerdown', (e) => {
+          if (curlState.mode === 'anim') return;
+          if (!prepareCurlLayers(dir)) return;
+
+          e.preventDefault();
+          if (curlState.rafId) cancelAnimationFrame(curlState.rafId);
+
+          const { rect } = getBookMetrics();
+          curlState.active = true;
+          curlState.mode = 'drag';
+          curlState.dir = dir;
+          curlState.corner = corner;
+          curlState.dragStartX = e.clientX;
+          curlState.dragStartY = e.clientY;
+          curlState.dragStartTime = performance.now();
+
+          const px = e.clientX - rect.left;
+          const py = e.clientY - rect.top;
+          renderCurlGeometry(px, py);
+        });
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (curlState.mode !== 'drag') return;
+        const { rect } = getBookMetrics();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        renderCurlGeometry(px, py);
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (curlState.mode !== 'drag') return;
+        const { W, H, pw } = getBookMetrics();
+        const elapsed = performance.now() - curlState.dragStartTime;
+        const moveDist = Math.hypot(e.clientX - curlState.dragStartX, e.clientY - curlState.dragStartY);
+
+        const crossedSpine = curlState.dir === 1 ? curlState.p.x < pw : curlState.p.x > pw;
+        const isQuickClickOrFlick = (elapsed < 240 && moveDist < 18) || (elapsed < 260 && moveDist > 45);
+
+        if (crossedSpine || isQuickClickOrFlick) {
+          turnPage(curlState.dir, curlState.corner);
+        } else {
+          curlState.mode = 'anim';
+          const home = getCornerHome(curlState.corner, W, H);
+          animateCurlTo(home.x, home.y, 0, 260, () => {
+            resetCurlLayers();
+          });
+        }
+      });
+    }
+
+    // =========================================================
+    // SHAREABLE CLIPPING & REPORT READER MODALS
+    // =========================================================
+    function openClippingModal(customData) {
+      if (customData) {
+        document.getElementById('clip-headline').textContent = customData.headline;
+        document.getElementById('clip-stat').textContent = customData.stat;
+        document.getElementById('clip-impact').textContent = customData.impact;
+        document.getElementById('clip-issue').textContent = customData.issue;
+      } else {
+        document.getElementById('clip-headline').textContent = 'SOLANA DEX VOLUME REACHES $3.1B QUARTERLY HIGH AS AGGREGATOR ROUTING CONSOLIDATES';
+        document.getElementById('clip-stat').textContent = '$3.12B 24H VOL · 0.89% MEDIAN $50K SLIPPAGE';
+        document.getElementById('clip-impact').textContent = '$10k SOL Exit: -0.04%';
+        document.getElementById('clip-issue').textContent = 'ISSUE #42 · MORNING EDITION';
+      }
+      document.getElementById('clipping-modal').classList.remove('hidden');
+    }
+
+    function closeClippingModal() {
+      document.getElementById('clipping-modal').classList.add('hidden');
+    }
+
+    function copyClippingSummary() {
+      const headline = document.getElementById('clip-headline').textContent;
+      const stat = document.getElementById('clip-stat').textContent;
+      const impact = document.getElementById('clip-impact').textContent;
+      const text = `THE SMIP DISPATCH (Issue #42)\n${headline}\n${stat} | ${impact}\nRead more: smip.io/42`;
+
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        document.execCommand('copy');
+        showToast('Clipping summary copied — ready to paste to X or Telegram.');
+      } catch (err) {
+        showToast('Clipping prepared for sharing.');
+      }
+      document.body.removeChild(temp);
+    }
+
+    function openReportModal(key) {
+      const r = REPORTS[key];
+      if (!r) return;
+      document.getElementById('report-tag').textContent = r.tag;
+      document.getElementById('report-title').textContent = r.title;
+      document.getElementById('report-body').innerHTML = r.paragraphs.map((p, i) => `<p class="${i === 0 ? 'drop-cap' : ''}">${p}</p>`).join('');
+      document.getElementById('report-modal').classList.remove('hidden');
+    }
+
+    function closeReportModal() {
+      document.getElementById('report-modal').classList.add('hidden');
+    }
+
+    // =========================================================
+    // LIGHT / DARK EDITORIAL THEME ('DAY' vs 'NIGHT EDITION')
+    // =========================================================
+    function applyTheme(theme, announce = false) {
+      const isDark = theme === 'dark';
+      document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+      try {
+        localStorage.setItem('smip-theme', isDark ? 'dark' : 'light');
+      } catch (e) {}
+
+      const btn = document.getElementById('theme-toggle-btn');
+      if (btn) {
+        btn.innerHTML = isDark
+          ? '<span>☀ Day Edition</span>'
+          : '<span>☾ Night Edition</span>';
+        btn.setAttribute('aria-pressed', String(isDark));
+      }
+
+      if (announce) {
+        showToast(isDark ? 'Switched to Night Edition (Dark Broadsheet).' : 'Switched to Day Edition (Archival Newsprint).');
+      }
+    }
+
+    function toggleTheme() {
+      const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      applyTheme(current === 'dark' ? 'light' : 'dark', true);
+    }
+
+    function initTheme() {
+      let saved = null;
+      try {
+        saved = localStorage.getItem('smip-theme');
+      } catch (e) {}
+
+      if (saved === 'dark' || saved === 'light') {
+        applyTheme(saved, false);
+      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        applyTheme('dark', false);
+      } else {
+        applyTheme('light', false);
+      }
+    }
+
+    // KEYBOARD NAVIGATION FOR MODALS
+    document.addEventListener('keydown', (e) => {
+      const flipOpen = !document.getElementById('flip-modal').classList.contains('hidden');
+      if (flipOpen) {
+        if (e.key === 'ArrowRight') turnPage(1);
+        if (e.key === 'ArrowLeft') turnPage(-1);
+        if (e.key === 'Escape') closeFlipModal();
+      } else if (e.key === 'Escape') {
+        closeClippingModal();
+        closeReportModal();
+      }
+    });
+
+    // INITIALIZE APP ON LOAD
+    window.addEventListener('DOMContentLoaded', () => {
+      initTheme();
+      renderTicker();
+      renderFrontLedger();
+      renderFrontDispatches();
+      renderLeadChart();
+      renderDossier();
+      filterDispatches('All');
+      initFlipBookInteractions();
+    });
+  </script>
+</body>
+</html>

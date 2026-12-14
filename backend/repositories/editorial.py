@@ -31,6 +31,7 @@ from backend.repositories import reports as reports_repo
 SectionStatus = Literal["available", "empty", "stale", "unavailable", "not_implemented"]
 
 EDITORIAL_SECTION_NAMES: tuple[str, ...] = (
+    "lead_edition",
     "lead_daily_brief",
     "latest_research",
     "market_movers",
@@ -42,6 +43,12 @@ EDITORIAL_SECTION_NAMES: tuple[str, ...] = (
     "onchain_activity",
     "compact_market_snapshot",
 )
+
+PRIMARY_LEAD_REPORT_TYPES: tuple[str, str] = ("daily_brief", "market_update_6h")
+_PRIMARY_SLA_MINUTES_BY_TYPE: dict[str, int] = {
+    "daily_brief": 36 * 60,
+    "market_update_6h": 12 * 60,
+}
 
 
 def _age_minutes(now_utc: datetime, ts: datetime | None) -> float | None:
@@ -69,6 +76,26 @@ def _envelope(
     }
 
 
+def _extract_key_highlights(rj: dict[str, Any], *, max_items: int = 3) -> list[str]:
+    obs = rj.get("key_observations")
+    if not isinstance(obs, list):
+        return []
+    facts: list[str] = []
+    other: list[str] = []
+    for item in obs:
+        if not isinstance(item, dict):
+            continue
+        stmt = item.get("statement")
+        if not isinstance(stmt, str) or not stmt.strip():
+            continue
+        text = stmt.strip()
+        if item.get("classification") == "fact":
+            facts.append(text)
+        else:
+            other.append(text)
+    return (facts + other)[:max_items]
+
+
 def _report_card_dict(report: AiReport, *, related_reports: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     rj = report.report_json if isinstance(report.report_json, dict) else {}
     return {
@@ -78,6 +105,7 @@ def _report_card_dict(report: AiReport, *, related_reports: list[dict[str, Any]]
         "scope_type": report.scope_type,
         "title": report.title,
         "executive_summary": rj.get("executive_summary"),
+        "key_highlights": _extract_key_highlights(rj),
         "confidence": rj.get("confidence"),
         "report_freshness": rj.get("report_freshness"),
         "limitations": list(rj.get("limitations", [])) if isinstance(rj.get("limitations"), list) else [],
@@ -108,6 +136,152 @@ async def _latest_public_report_by_type(
         .limit(1)
     )
     return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def _latest_public_secondary_report(session: AsyncSession) -> AiReport | None:
+    stmt = (
+        select(AiReport)
+        .where(
+            AiReport.visibility == "public",
+            AiReport.publication_status == "published",
+            AiReport.validation_status == "passed",
+            AiReport.report_type.notin_(("daily_brief", "market_update_6h", "legacy_v1")),
+            AiReport.slug.is_not(None),
+            AiReport.published_at.is_not(None),
+        )
+        .order_by(desc(AiReport.published_at), desc(AiReport.id))
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def _load_synthesised_related_reports(
+    session: AsyncSession,
+    report_id: Any,
+) -> list[dict[str, Any]]:
+    relations = await reports_repo.list_report_relations(session, report_id)
+    return [
+        {
+            "report_id": r["related_report_id"],
+            "slug": r["related_report_slug"],
+            "title": r["related_report_title"],
+            "report_type": r["related_report_type"],
+        }
+        for r in relations
+        if r["relation_type"] == "synthesises_report" and r["related_report_slug"]
+    ]
+
+
+def _select_primary_editions(
+    daily_brief: AiReport | None,
+    market_update_6h: AiReport | None,
+) -> tuple[AiReport | None, AiReport | None]:
+    """Select newest primary edition by actual `published_at`, returning (lead, previous).
+
+    Tie-breaker when `published_at` timestamps are identical prefers `daily_brief` as lead.
+    """
+    if daily_brief is not None and market_update_6h is not None:
+        daily_ts = daily_brief.published_at
+        update_ts = market_update_6h.published_at
+        if update_ts is not None and (daily_ts is None or update_ts > daily_ts):
+            return market_update_6h, daily_brief
+        return daily_brief, market_update_6h
+    if daily_brief is not None:
+        return daily_brief, None
+    if market_update_6h is not None:
+        return market_update_6h, None
+    return None, None
+
+
+async def build_lead_edition_section(
+    session: AsyncSession,
+    *,
+    now_utc: datetime,
+    coverage_note: str | None = None,
+) -> dict[str, Any]:
+    """Select the lead homepage edition by recency across `daily_brief` and `market_update_6h`.
+
+    Rules:
+    1. Fetch the latest validated, publicly published `daily_brief` and `market_update_6h`.
+    2. Compare actual `published_at` timestamps: newest becomes `lead_edition`, and the
+       other primary type (when available) becomes `previous_edition`.
+    3. If neither primary edition exists, promote the latest validated, publicly published
+       secondary research report as a clearly labelled fallback (`secondary_fallback`).
+    4. If no eligible public report exists at all, return an explicit `empty` state.
+    """
+    daily_brief = await _latest_public_report_by_type(session, "daily_brief")
+    market_update_6h = await _latest_public_report_by_type(session, "market_update_6h")
+    lead, previous = _select_primary_editions(daily_brief, market_update_6h)
+
+    if lead is not None:
+        sla_minutes = _PRIMARY_SLA_MINUTES_BY_TYPE.get(lead.report_type, 36 * 60)
+        related_reports = await _load_synthesised_related_reports(session, lead.id)
+        age = _age_minutes(now_utc, lead.published_at)
+        is_stale = age is not None and age > sla_minutes
+        lead_label = "Solana Daily Brief" if lead.report_type == "daily_brief" else "Six-Hour Market Update"
+        return _envelope(
+            section_status="stale" if is_stale else "available",
+            data={
+                "selection_mode": "primary",
+                "lead_edition": _report_card_dict(lead, related_reports=related_reports),
+                "previous_edition": _report_card_dict(previous) if previous is not None else None,
+                "primary_unavailable_note": None,
+            },
+            as_of=lead.published_at,
+            freshness_sla_minutes=sla_minutes,
+            status_reason=(
+                f"Latest {lead_label} is {age / 60.0:.1f}h old (exceeds {sla_minutes // 60}h freshness window)."
+                if is_stale and age is not None
+                else None
+            ),
+            coverage_note=coverage_note,
+        )
+
+    fallback = await _latest_public_secondary_report(session)
+    fallback_sla_minutes = 12 * 60
+    primary_note = (
+        "The latest primary edition (Solana Daily Brief or 6h Market Update) is not yet available. "
+        "Highlighting the most recent validated secondary research report instead."
+    )
+    if fallback is not None:
+        related_reports = await _load_synthesised_related_reports(session, fallback.id)
+        age = _age_minutes(now_utc, fallback.published_at)
+        is_stale = age is not None and age > fallback_sla_minutes
+        status_reason = primary_note
+        if is_stale and age is not None:
+            status_reason = (
+                f"{primary_note} Most recent fallback report is {age / 60.0:.1f}h old "
+                f"(exceeds {fallback_sla_minutes // 60}h freshness window)."
+            )
+        return _envelope(
+            section_status="stale" if is_stale else "available",
+            data={
+                "selection_mode": "secondary_fallback",
+                "lead_edition": _report_card_dict(fallback, related_reports=related_reports),
+                "previous_edition": None,
+                "primary_unavailable_note": primary_note,
+            },
+            as_of=fallback.published_at,
+            freshness_sla_minutes=fallback_sla_minutes,
+            status_reason=status_reason,
+            coverage_note=coverage_note,
+        )
+
+    return _envelope(
+        section_status="empty",
+        data={
+            "selection_mode": "empty",
+            "lead_edition": None,
+            "previous_edition": None,
+            "primary_unavailable_note": (
+                "No validated primary edition or secondary research report has been published yet."
+            ),
+        },
+        as_of=None,
+        freshness_sla_minutes=36 * 60,
+        status_reason="No validated primary or secondary research reports have been published yet.",
+        coverage_note=coverage_note,
+    )
 
 
 async def build_lead_daily_brief_section(
@@ -161,10 +335,14 @@ async def build_latest_research_section(
     *,
     now_utc: datetime,
     exclude_report_id: Any = None,
+    exclude_report_ids: set[Any] | None = None,
     limit: int = 8,
     coverage_note: str | None = None,
 ) -> dict[str, Any]:
     sla_minutes = 12 * 60
+    excluded: set[Any] = set(exclude_report_ids or ())
+    if exclude_report_id is not None:
+        excluded.add(exclude_report_id)
     stmt = (
         select(AiReport)
         .where(
@@ -175,11 +353,11 @@ async def build_latest_research_section(
             AiReport.published_at.is_not(None),
         )
         .order_by(desc(AiReport.published_at), desc(AiReport.id))
-        .limit(limit + 1)
+        .limit(limit + len(excluded) + 1)
     )
     rows = list((await session.execute(stmt)).scalars().all())
-    if exclude_report_id is not None:
-        rows = [r for r in rows if r.id != exclude_report_id]
+    if excluded:
+        rows = [r for r in rows if r.id not in excluded]
     rows = rows[:limit]
 
     if not rows:
@@ -734,6 +912,8 @@ async def assemble_editorial_section(
     cov = await coverage_repo.collect_pool_coverage(session, now_utc=now)
     cov_note = cov.coverage_note
 
+    if section_name == "lead_edition":
+        return await build_lead_edition_section(session, now_utc=now, coverage_note=cov_note)
     if section_name == "lead_daily_brief":
         return await build_lead_daily_brief_section(session, now_utc=now, coverage_note=cov_note)
     if section_name == "latest_research":
@@ -781,16 +961,23 @@ async def assemble_editorial_homepage(
     cov = await coverage_repo.collect_pool_coverage(session, now_utc=now)
     cov_note = cov.coverage_note
 
+    lead_edition = await build_lead_edition_section(session, now_utc=now, coverage_note=cov_note)
     lead_daily_brief = await build_lead_daily_brief_section(session, now_utc=now, coverage_note=cov_note)
-    lead_id = (
-        lead_daily_brief["data"]["id"]
-        if isinstance(lead_daily_brief.get("data"), dict)
-        else None
-    )
+
+    excluded_ids: set[Any] = set()
+    lead_data = lead_edition.get("data")
+    if isinstance(lead_data, dict):
+        primary_lead = lead_data.get("lead_edition")
+        if isinstance(primary_lead, dict) and primary_lead.get("id") is not None:
+            excluded_ids.add(primary_lead["id"])
+        prev_lead = lead_data.get("previous_edition")
+        if isinstance(prev_lead, dict) and prev_lead.get("id") is not None:
+            excluded_ids.add(prev_lead["id"])
+
     latest_research = await build_latest_research_section(
         session,
         now_utc=now,
-        exclude_report_id=lead_id,
+        exclude_report_ids=excluded_ids,
         coverage_note=cov_note,
     )
     market_movers = await build_market_movers_section(session, now_utc=now, coverage_note=cov_note)
@@ -821,6 +1008,7 @@ async def assemble_editorial_homepage(
     return {
         "as_of": now,
         "coverage_note": cov_note,
+        "lead_edition": lead_edition,
         "lead_daily_brief": lead_daily_brief,
         "latest_research": latest_research,
         "market_movers": market_movers,

@@ -1,5 +1,6 @@
 """Typed schemas and deterministic numeric/temporal integrity validators for SMIP AI reports."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -19,11 +20,13 @@ NumericUnit = Literal["usd", "percent", "count", "ratio", "tokens"]
 EVIDENCE_FIELD_UNITS: dict[str, NumericUnit] = {
     # USD fields
     "aggregated_price_usd": "usd",
+    "aggregated_market_price_usd": "usd",
     "aggregated_market_cap_usd": "usd",
     "aggregated_fdv_usd": "usd",
     "aggregated_volume_24h_usd": "usd",
     "pool_base_price_usd": "usd",
     "pool_quote_price_usd": "usd",
+    "pool_price_usd": "usd",
     "pool_liquidity_usd": "usd",
     "pool_volume_24h_usd": "usd",
     "pool_volume_1h_usd": "usd",
@@ -95,6 +98,7 @@ EVIDENCE_FIELD_UNITS: dict[str, NumericUnit] = {
     "sample_count": "count",
     "total_sample_period_secs": "count",
     "total_transactions": "count",
+    "timestamp_skew_seconds": "count",
     "epoch": "count",
     # Ratio fields
     "spike_ratio": "ratio",
@@ -116,6 +120,25 @@ EVIDENCE_FIELD_UNITS: dict[str, NumericUnit] = {
     "to_token_amount": "tokens",
 }
 
+# Ratio fields that explicitly represent bounded [0, 1] proportions/shares and may be
+# displayed in prose as equivalent percentages (e.g., ratio 0.5031 <-> prose "50.31%").
+# Non-proportion ratios (spike_ratio, total_tps, composite_score, score_change_24h, etc.)
+# are intentionally excluded so arbitrary x100 matches are never accepted.
+PERCENT_EQUIVALENT_RATIO_FIELDS: frozenset[str] = frozenset(
+    {
+        "buy_transaction_share",
+        "pillar_completeness",
+        "imbalance",
+    }
+)
+
+_ABBREVIATION_MULTIPLIERS: dict[str, Decimal] = {
+    "K": Decimal("1000"),
+    "M": Decimal("1000000"),
+    "B": Decimal("1000000000"),
+    "T": Decimal("1000000000000"),
+}
+
 # Patterns stripped before extracting metric numbers from factual prose
 _ISO_TIMESTAMP_RE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b"
@@ -131,12 +154,24 @@ _MONTH_DATE_RE = re.compile(
 )
 _BASE58_ADDR_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,64}\b")
 _EVIDENCE_ID_RE = re.compile(r"\bEV-\d+\b")
+# Strip duration expressions ("24-hour", "6h", "15m", "7d") without stripping uppercase
+# financial abbreviations such as "$9.38M" or "$10M".
 _TIME_WINDOW_RE = re.compile(
-    r"\b\d+\s*(?:-?\s*(?:hour|hours|hr|hrs|minute|minutes|min|mins|day|days|second|seconds|sec|secs)|[hmd])\b",
+    r"(?<![\d.$])\b\d+\s*(?:-?\s*(?:hour|hours|hr|hrs|minute|minutes|min|mins|day|days|second|seconds|sec|secs)|(?-i:[hmd]))\b",
     re.IGNORECASE,
 )
 _TOP_N_RE = re.compile(r"\btop[-\s]+\d+\b", re.IGNORECASE)
-_METRIC_NUMBER_RE = re.compile(r"(?<!\w)(?:\$|USD\s*)?([+-]?\d{1,3}(?:,\d{3})*(?:\.\d+)?|[+-]?\d+(?:\.\d+)?)(?:%|x)?(?!\w)")
+# Strip SMIP pool monitoring categorical tier labels ("Tier-1", "Tier 1", "Tier-2", "Tier-3")
+# without suppressing any quantitative numbers elsewhere in the same sentence.
+_TIER_LABEL_RE = re.compile(r"\btier[-\s]+[1-3]\b", re.IGNORECASE)
+_METRIC_NUMBER_RE = re.compile(
+    r"(?<!\w)"
+    r"(?:(?P<sign1>[+-])\s*(?P<curr1>\$|USD\s+)|(?P<curr2>\$|USD\s+)(?P<sign2>[+-])?|(?P<sign3>[+-])?)"
+    r"(?P<number>\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?:(?P<abbrev>[KMBT])|(?P<suffix>%|x))?"
+    r"(?![\w]|\.\d)",
+    re.IGNORECASE,
+)
 
 _LIVE_MARKET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:is|are)\s+currently\b", re.IGNORECASE),
@@ -173,6 +208,15 @@ class ReportGenerationError(RuntimeError):
     """Raised when Gemini fails to return a valid structured report."""
 
 
+def allowed_numeric_fields_for_snapshot(snapshot: Mapping[str, Any]) -> dict[str, NumericUnit]:
+    """Return the exact canonical top-level NumericClaim fields and units available on an evidence snapshot."""
+    return {
+        field: EVIDENCE_FIELD_UNITS[field]
+        for field in sorted(snapshot.keys())
+        if field in EVIDENCE_FIELD_UNITS and snapshot[field] is not None
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class EvidenceItem:
     """Single bounded, normalized evidence record supplied to Gemini and persisted in report_evidence."""
@@ -197,6 +241,7 @@ class EvidenceItem:
             "raw_api_response_id": self.raw_api_response_id,
             "observed_at": self.observed_at.isoformat() if self.observed_at else None,
             "source_url": self.source_url,
+            "allowed_numeric_fields": allowed_numeric_fields_for_snapshot(self.snapshot),
             "data": self.snapshot,
         }
 
@@ -428,8 +473,22 @@ def _validate_numeric_claim(claim: NumericClaim, items_by_id: dict[str, Evidence
         )
 
 
-def extract_statement_numbers(statement: str) -> list[Decimal]:
-    """Extract numeric metric literals from factual prose after stripping dates, clock times, addresses, IDs, and time windows."""
+@dataclass(frozen=True, slots=True)
+class ExtractedStatementNumber:
+    """Normalized quantitative literal extracted from factual report prose."""
+
+    raw_text: str
+    value: Decimal
+    display_decimal_places: int
+    abbreviation: str | None = None
+    scale: Decimal = Decimal("1")
+    has_currency: bool = False
+    has_percent: bool = False
+    has_explicit_sign: bool = False
+
+
+def extract_statement_number_tokens(statement: str) -> list[ExtractedStatementNumber]:
+    """Extract normalized quantitative literals from factual prose after stripping non-metric tokens."""
     cleaned = _ISO_TIMESTAMP_RE.sub(" ", statement)
     cleaned = _CLOCK_TIME_RE.sub(" ", cleaned)
     cleaned = _MONTH_DATE_RE.sub(" ", cleaned)
@@ -437,28 +496,123 @@ def extract_statement_numbers(statement: str) -> list[Decimal]:
     cleaned = _EVIDENCE_ID_RE.sub(" ", cleaned)
     cleaned = _TIME_WINDOW_RE.sub(" ", cleaned)
     cleaned = _TOP_N_RE.sub(" ", cleaned)
+    cleaned = _TIER_LABEL_RE.sub(" ", cleaned)
 
-    extracted: list[Decimal] = []
+    extracted: list[ExtractedStatementNumber] = []
     for match in _METRIC_NUMBER_RE.finditer(cleaned):
-        raw_num = match.group(1).replace(",", "")
+        sign = match.group("sign1") or match.group("sign2") or match.group("sign3") or ""
+        currency = match.group("curr1") or match.group("curr2")
+        raw_num = match.group("number").replace(",", "")
+        abbrev_raw = match.group("abbrev")
+        suffix = match.group("suffix") or ""
+
         try:
-            dec = Decimal(raw_num)
+            base_dec = Decimal(f"{sign}{raw_num}")
         except InvalidOperation:
             continue
-        if dec.is_finite():
-            extracted.append(dec)
+        if not base_dec.is_finite():
+            continue
+
+        display_dp = _decimal_places(base_dec)
+        abbrev = abbrev_raw.upper() if abbrev_raw else None
+        scale = _ABBREVIATION_MULTIPLIERS[abbrev] if abbrev is not None else Decimal("1")
+        normalized_value = base_dec * scale
+
+        # Check trailing "USD" immediately after the matched token if no leading currency prefix
+        has_currency = currency is not None
+        if not has_currency:
+            trailing = cleaned[match.end() : match.end() + 6]
+            if re.match(r"^\s+USD\b", trailing, re.IGNORECASE):
+                has_currency = True
+
+        extracted.append(
+            ExtractedStatementNumber(
+                raw_text=match.group(0),
+                value=normalized_value,
+                display_decimal_places=display_dp,
+                abbreviation=abbrev,
+                scale=scale,
+                has_currency=has_currency,
+                has_percent=(suffix == "%"),
+                has_explicit_sign=bool(sign),
+            )
+        )
     return extracted
 
 
-def _statement_number_matches_claim(num: Decimal, claim: NumericClaim) -> bool:
-    if num == claim.value or abs(num) == abs(claim.value):
+def extract_statement_numbers(statement: str) -> list[Decimal]:
+    """Extract numeric metric literals from factual prose after stripping dates, clock times, addresses, IDs, tier labels, and time windows."""
+    return [tok.value for tok in extract_statement_number_tokens(statement)]
+
+
+def _sign_compatible(tok: ExtractedStatementNumber, claim_value: Decimal) -> bool:
+    """Ensure an explicit sign in prose never matches an opposite-signed claim."""
+    if tok.has_explicit_sign and claim_value != Decimal("0") and tok.value != Decimal("0"):
+        return (tok.value > Decimal("0")) == (claim_value > Decimal("0"))
+    return True
+
+
+def _statement_token_matches_claim(tok: ExtractedStatementNumber, claim: NumericClaim) -> bool:
+    # Currency-marked prose literals must only match USD claims.
+    if tok.has_currency and claim.unit != "usd":
+        return False
+
+    # Percentage-marked prose literals match either percent claims or explicitly
+    # allowlisted bounded proportion/share ratio fields (e.g. buy_transaction_share 0.5031 <-> 50.31%).
+    if tok.has_percent:
+        if tok.abbreviation is not None:
+            return False
+        if not _sign_compatible(tok, claim.value):
+            return False
+        if claim.unit == "percent":
+            num = tok.value
+            if num == claim.value or (not tok.has_explicit_sign and abs(num) == abs(claim.value)):
+                return True
+            if claim.display_precision is None:
+                return False
+            effective_dp = max(claim.display_precision, tok.display_decimal_places)
+            tol = max_display_rounding_tolerance("percent", effective_dp)
+            return abs(num - claim.value) <= tol or (
+                not tok.has_explicit_sign and abs(abs(num) - abs(claim.value)) <= tol
+            )
+        if claim.unit == "ratio" and claim.evidence_field in PERCENT_EQUIVALENT_RATIO_FIELDS:
+            ratio_equiv = tok.value / Decimal("100")
+            # Half-ULP tolerance at the displayed percentage precision converted to ratio space:
+            # e.g., "50.31%" -> 2 dp in percent -> 4 dp in ratio -> 0.5 * 10^(-4) = 0.00005.
+            ratio_dp = tok.display_decimal_places + 2
+            tol = max_display_rounding_tolerance("ratio", ratio_dp)
+            return abs(ratio_equiv - claim.value) <= tol or (
+                not tok.has_explicit_sign and abs(abs(ratio_equiv) - abs(claim.value)) <= tol
+            )
+        return False
+
+    # Abbreviated financial prose literals (K/M/B/T) are allowed for USD and token quantities
+    # and validated using exact half-ULP tolerance scaled by the abbreviation multiplier.
+    if tok.abbreviation is not None:
+        if claim.unit not in ("usd", "tokens"):
+            return False
+        if not _sign_compatible(tok, claim.value):
+            return False
+        tol = max_display_rounding_tolerance(claim.unit, tok.display_decimal_places) * tok.scale
+        return abs(tok.value - claim.value) <= tol or (
+            not tok.has_explicit_sign and abs(abs(tok.value) - abs(claim.value)) <= tol
+        )
+
+    # Standard un-abbreviated numeric literal matching.
+    if not _sign_compatible(tok, claim.value):
+        return False
+    num = tok.value
+    if num == claim.value or (not tok.has_explicit_sign and abs(num) == abs(claim.value)):
         return True
     if claim.unit == "count" or claim.display_precision is None:
         return False
-    if _decimal_places(num) > claim.display_precision:
-        return False
-    tol = max_display_rounding_tolerance(claim.unit, claim.display_precision)
-    return abs(num - claim.value) <= tol or abs(abs(num) - abs(claim.value)) <= tol
+    # If prose displays MORE decimal places than claim.display_precision, apply the
+    # strictly tighter half-ULP tolerance at tok.display_decimal_places (never looser).
+    effective_dp = max(claim.display_precision, tok.display_decimal_places)
+    tol = max_display_rounding_tolerance(claim.unit, effective_dp)
+    return abs(num - claim.value) <= tol or (
+        not tok.has_explicit_sign and abs(abs(num) - abs(claim.value)) <= tol
+    )
 
 
 def _validate_statement_claim_alignment(obs: ReportObservation) -> None:
@@ -466,19 +620,19 @@ def _validate_statement_claim_alignment(obs: ReportObservation) -> None:
     if obs.classification != "fact":
         return
 
-    stmt_numbers = extract_statement_numbers(obs.statement)
-    if stmt_numbers and not obs.numeric_claims:
+    stmt_tokens = extract_statement_number_tokens(obs.statement)
+    if stmt_tokens and not obs.numeric_claims:
         raise ReportValidationError(
-            f"Factual observation contains numeric values {[str(n) for n in stmt_numbers]} "
+            f"Factual observation contains numeric values {[str(t.value) for t in stmt_tokens]} "
             f"without structured numeric_claims: {obs.statement!r}"
         )
 
     claim_values = [c.value for c in obs.numeric_claims]
-    for num in stmt_numbers:
-        if not any(_statement_number_matches_claim(num, claim) for claim in obs.numeric_claims):
+    for tok in stmt_tokens:
+        if not any(_statement_token_matches_claim(tok, claim) for claim in obs.numeric_claims):
             raise ReportValidationError(
-                f"Factual statement contains numeric value {num} not matching any validated "
-                f"NumericClaim ({[str(cv) for cv in claim_values]}): {obs.statement!r}"
+                f"Factual statement contains numeric value {tok.raw_text} (normalized={tok.value}) "
+                f"not matching any validated NumericClaim ({[str(cv) for cv in claim_values]}): {obs.statement!r}"
             )
 
 

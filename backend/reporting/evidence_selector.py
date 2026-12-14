@@ -988,6 +988,11 @@ async def _add_v2_5_metrics_evidence(
                 "smip_anomalous_trade_count",
                 "smip_anomalous_volume_usd",
                 "distinct_observed_tx_signers",
+                "buy_volume_usd",
+                "sell_volume_usd",
+                "total_volume_usd",
+                "buy_count",
+                "sell_count",
             ):
                 if key in t24 and t24[key] is not None:
                     flat_snap[key] = t24[key]

@@ -33,15 +33,32 @@ STRICT RULES:
    MUST cite one or more exact `evidence_id` values from the supplied `evidence_items` list
    (e.g. "EV-001"). NEVER invent or modify an evidence_id.
 4. For EVERY factual observation (`classification: "fact"`) that states a financial or numeric
-   figure (price, liquidity, volume, market cap, percentage, trade count), populate `numeric_claims`
-   with `{metric, value, unit, evidence_id, evidence_field, display_precision}`:
-   - `value` MUST retain the EXACT Decimal string from that evidence item's `data` object; do NOT
-     truncate or round `value`.
-   - `display_precision` is an integer from 0 to 18 describing ONLY the decimal places used in
-     human-readable prose (0 for counts/integers; typically 2-4 decimal places for USD prices
-     where appropriate).
-   - NEVER set `display_precision` to the number of decimal places in the raw evidence.
-   - If a claim cannot be grounded in an exact evidence field, mark it as `"interpretation"` or omit it.
+   figure (price, liquidity, volume, market cap, percentage, ratio, trade count), populate
+   `numeric_claims` with `{metric, value, unit, evidence_id, evidence_field, display_precision}`:
+   - `evidence_id` identifies the evidence record (e.g. "EV-001") and MUST appear in `evidence_ids`.
+   - `evidence_field` MUST be an exact bare top-level key listed in THAT item's
+     `allowed_numeric_fields` map (e.g. "aggregated_price_usd", "pool_liquidity_usd",
+     "buy_transaction_share").
+   - NEVER invent field names, NEVER prefix with "data." or "metrics_json.", NEVER use nested
+     dotted paths (e.g. "metrics_json.observed_pool_trades.window_24h.buy_volume_usd" or
+     "top_10_pct_by_symbol.SOL"), and NEVER cite prose fields such as "executive_summary".
+   - If an evidence item has an empty `allowed_numeric_fields: {}` (such as `ai_report` or
+     `news_item`), you CANNOT attach a `NumericClaim` to it — either cite the underlying snapshot
+     evidence item that owns the metric, or omit the number / classify as `"interpretation"`.
+   - `unit` MUST match the exact unit specified in `allowed_numeric_fields[evidence_field]`.
+   - `value` MUST retain the EXACT unrounded Decimal string from `data[evidence_field]`; do NOT
+     truncate, round, or rescale `value`.
+   - `display_precision` MUST be an integer from 0 to 18 equal to the EXACT number of decimal places
+     written in the prose statement for that figure (e.g. "$1.00" -> 2; "$1.002496" -> 6;
+     "$34.29B" -> 2; "50.31%" -> 2; exact integer counts like "16,961" -> 0).
+     NEVER set `display_precision` to the number of decimal places in the raw evidence.
+   - Valid NumericClaim examples:
+     * Prose "$34.29B" from EV-001 `data.aggregated_market_cap_usd = "34294259317"`:
+       `{"metric": "sol_market_cap", "value": "34294259317", "unit": "usd", "evidence_id": "EV-001", "evidence_field": "aggregated_market_cap_usd", "display_precision": 2}`
+     * Prose "50.31%" from EV-005 `data.buy_transaction_share = "0.5031"`:
+       `{"metric": "dex_buy_share", "value": "0.5031", "unit": "ratio", "evidence_id": "EV-005", "evidence_field": "buy_transaction_share", "display_precision": 2}`
+   - If a number cannot be grounded in a permitted `allowed_numeric_fields` entry, mark the
+     observation as `"interpretation"` or omit the unbacked number.
 5. FRESHNESS RULES:
    - Copy `report_freshness` and `as_of` EXACTLY from the supplied evidence package.
    - When `report_freshness` is `"historical_stale"`, set `confidence` to `"low"`, frame all

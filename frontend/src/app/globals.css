@@ -6,10 +6,16 @@
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+:root {
+  --editorial-paper: #F8F7F4;
+  --editorial-ink: #141619;
+  --editorial-crimson: #9B1C1C;
+}
+
 @layer base {
   body {
-    background-color: #F8F7F4;
-    color: #141619;
+    background-color: var(--editorial-paper);
+    color: var(--editorial-ink);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
   }
@@ -17,4 +23,16 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.broadsheet-double-rule {
+  border-top: 2px solid #1c1917;
+  border-bottom: 1px solid #1c1917;
+  height: 5px;
+}
+
+.broadsheet-section-rule {
+  border-top: 2px solid #1c1917;
+  border-bottom: 1px solid #d6d3d1;
+  height: 4px;
 }
