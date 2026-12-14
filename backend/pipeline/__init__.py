@@ -1,5 +1,11 @@
 """PostgreSQL-coordinated one-shot ingestion and deterministic intelligence pipeline."""
 
+from backend.pipeline.alerts import (
+    AlertMatchingSummary,
+    event_matches_rule,
+    match_and_persist_alert_deliveries,
+    run_subscriber_alert_matching_stage,
+)
 from backend.pipeline.locks import (
     PIPELINE_ADVISORY_LOCK_KEY,
     acquire_pipeline_lock,
@@ -44,13 +50,17 @@ from backend.pipeline.schedule import (
 )
 
 __all__ = [
+    "AlertMatchingSummary",
     "DEFAULT_PIPELINE_NAME",
     "DEFAULT_PIPELINE_SCHEDULE",
     "JobScheduleRule",
     "METRICS_SNAPSHOT_INTERVAL",
     "MetricsStageSummary",
     "PIPELINE_ADVISORY_LOCK_KEY",
+    "event_matches_rule",
     "is_snapshot_due",
+    "match_and_persist_alert_deliveries",
+    "run_subscriber_alert_matching_stage",
     "run_v2_5_metrics_stage",
     "PipelineExecutionResult",
     "REPORT_CLAIM_LOCK_KEY",

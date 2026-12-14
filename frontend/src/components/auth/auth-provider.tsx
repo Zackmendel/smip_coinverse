@@ -16,9 +16,15 @@ import {
   signChallengeWithWallet,
 } from "@/lib/solana-wallet";
 
+import type { AuthRole, AuthSessionResponse } from "@/types/api";
+
 export interface AuthContextValue {
+  isAuthenticated: boolean;
   isAdmin: boolean;
+  role: AuthRole;
+  userId: string | null;
   walletAddress: string | null;
+  displayLabel: string | null;
   expiresAt: string | null;
   authConfigured: boolean;
   loading: boolean;
@@ -33,46 +39,50 @@ export interface AuthContextValue {
 const AuthContext = React.createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [isAdmin, setIsAdmin] = React.useState(false);
+  const [role, setRole] = React.useState<AuthRole>("public");
+  const [userId, setUserId] = React.useState<string | null>(null);
   const [walletAddress, setWalletAddress] = React.useState<string | null>(null);
+  const [displayLabel, setDisplayLabel] = React.useState<string | null>(null);
   const [expiresAt, setExpiresAt] = React.useState<string | null>(null);
   const [authConfigured, setAuthConfigured] = React.useState(true);
   const [loading, setLoading] = React.useState(true);
   const [authenticating, setAuthenticating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const applySession = React.useCallback(
-    (res: {
-      authenticated: boolean;
-      role: "admin" | "public";
-      wallet_address: string | null;
-      expires_at: string | null;
-      csrf_token: string | null;
-      auth_configured: boolean;
-    }) => {
-      const authed = res.authenticated && res.role === "admin";
-      setIsAdmin(authed);
-      setWalletAddress(authed ? res.wallet_address : null);
-      setExpiresAt(authed ? res.expires_at : null);
-      setAuthConfigured(res.auth_configured);
-      setMemoryCsrfToken(authed ? res.csrf_token : null);
-    },
-    []
-  );
+  const isAuthenticated = role === "admin" || role === "subscriber";
+  const isAdmin = role === "admin";
+
+  const applySession = React.useCallback((res: AuthSessionResponse) => {
+    const authed =
+      res.authenticated && (res.role === "admin" || res.role === "subscriber");
+    setRole(authed ? res.role : "public");
+    setUserId(authed ? (res.user_id ?? null) : null);
+    setWalletAddress(authed ? res.wallet_address : null);
+    setDisplayLabel(authed ? (res.display_label ?? null) : null);
+    setExpiresAt(authed ? res.expires_at : null);
+    setAuthConfigured(res.auth_configured);
+    setMemoryCsrfToken(authed ? res.csrf_token : null);
+  }, []);
+
+  const clearSessionState = React.useCallback(() => {
+    setRole("public");
+    setUserId(null);
+    setWalletAddress(null);
+    setDisplayLabel(null);
+    setExpiresAt(null);
+    setMemoryCsrfToken(null);
+  }, []);
 
   const refreshSession = React.useCallback(async () => {
     try {
       const res = await fetchAuthSession();
       applySession(res);
     } catch {
-      setIsAdmin(false);
-      setWalletAddress(null);
-      setExpiresAt(null);
-      setMemoryCsrfToken(null);
+      clearSessionState();
     } finally {
       setLoading(false);
     }
-  }, [applySession]);
+  }, [applySession, clearSessionState]);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -84,10 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         if (!active) return;
-        setIsAdmin(false);
-        setWalletAddress(null);
-        setExpiresAt(null);
-        setMemoryCsrfToken(null);
+        clearSessionState();
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -96,14 +103,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
       controller.abort();
     };
-  }, [applySession]);
+  }, [applySession, clearSessionState]);
 
   const loginWithPhantom = React.useCallback(async (): Promise<boolean> => {
     setError(null);
     const provider = detectPhantomProvider();
     if (!provider) {
       setError(
-        "Phantom wallet was not detected in this browser. Install or unlock Phantom to sign in as administrator."
+        "Phantom wallet was not detected in this browser. Install or unlock Phantom to sign in."
       );
       return false;
     }
@@ -119,21 +126,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signature,
       });
       applySession(verified);
-      return verified.authenticated && verified.role === "admin";
+      return (
+        verified.authenticated &&
+        (verified.role === "admin" || verified.role === "subscriber")
+      );
     } catch (err) {
-      setIsAdmin(false);
-      setWalletAddress(null);
-      setExpiresAt(null);
-      setMemoryCsrfToken(null);
+      clearSessionState();
       if (err instanceof WalletAdapterError) {
         setError(err.message);
       } else if (err instanceof ApiError) {
         if (err.status === 403) {
-          setError("This Solana wallet is not authorised for administrator access.");
+          setError("This Solana wallet is not on the SMIP allowlist.");
         } else if (err.status === 401) {
           setError(err.message || "Authentication signature or challenge verification failed.");
         } else if (err.status === 503) {
-          setError("Administrator wallet authentication is not configured on the backend.");
+          setError("Wallet authentication is not configured on the backend.");
         } else {
           setError(err.message);
         }
@@ -144,7 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setAuthenticating(false);
     }
-  }, [applySession]);
+  }, [applySession, clearSessionState]);
 
   const logout = React.useCallback(async () => {
     setError(null);
@@ -153,10 +160,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Clear local state even if session already expired server-side.
     } finally {
-      setIsAdmin(false);
-      setWalletAddress(null);
-      setExpiresAt(null);
-      setMemoryCsrfToken(null);
+      clearSessionState();
       const provider = detectPhantomProvider();
       if (provider) {
         try {
@@ -166,14 +170,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     }
-  }, []);
+  }, [clearSessionState]);
 
   const clearError = React.useCallback(() => setError(null), []);
 
   const value = React.useMemo<AuthContextValue>(
     () => ({
+      isAuthenticated,
       isAdmin,
+      role,
+      userId,
       walletAddress,
+      displayLabel,
       expiresAt,
       authConfigured,
       loading,
@@ -185,8 +193,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearError,
     }),
     [
+      isAuthenticated,
       isAdmin,
+      role,
+      userId,
       walletAddress,
+      displayLabel,
       expiresAt,
       authConfigured,
       loading,

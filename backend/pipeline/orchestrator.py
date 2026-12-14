@@ -22,6 +22,10 @@ from backend.ingestion.serialization import to_jsonb_safe
 from backend.intelligence.engine import run_intelligence_detection
 from backend.intelligence.types import IntelligenceRunSummary
 from backend.models.provenance import PipelineRun
+from backend.pipeline.alerts import (
+    AlertMatchingSummary,
+    run_subscriber_alert_matching_stage,
+)
 from backend.pipeline.locks import (
     PIPELINE_ADVISORY_LOCK_KEY,
     acquire_pipeline_lock,
@@ -53,6 +57,7 @@ DetectionOutcomeStatus = Literal["skipped", "success", "failed"]
 DetectCallable = Callable[[async_sessionmaker[AsyncSession]], Awaitable[IntelligenceRunSummary]]
 StatusCallable = Callable[[async_sessionmaker[AsyncSession]], Awaitable[OperationalStatusReport]]
 MetricsCallable = Callable[..., Awaitable[MetricsStageSummary]]
+AlertsCallable = Callable[..., Awaitable[AlertMatchingSummary]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +74,7 @@ class PipelineExecutionResult:
     detection_status: DetectionOutcomeStatus = "skipped"
     detection_skip_reason: str | None = None
     detection_summary: IntelligenceRunSummary | None = None
+    alerts_summary: AlertMatchingSummary | None = None
     metrics_summary: MetricsStageSummary | None = None
     reporting_summary: AutomatedReportingSummary | None = None
     v2_reporting_summary: AutomatedReportingSummary | None = None
@@ -215,6 +221,7 @@ async def run_pipeline_once(
     job_registry: Mapping[str, tuple[str, JobCallable]] | None = None,
     detect_fn: DetectCallable = run_intelligence_detection,
     status_fn: StatusCallable = collect_operational_status,
+    alerts_fn: AlertsCallable | None = run_subscriber_alert_matching_stage,
     metrics_fn: MetricsCallable | None = run_v2_5_metrics_stage,
     gemini_client: Any = None,
     report_policy: ReportAutomationPolicy | None = None,
@@ -259,6 +266,7 @@ async def run_pipeline_once(
         detection_status: DetectionOutcomeStatus = "skipped"
         detection_skip_reason: str | None = None
         detection_summary: IntelligenceRunSummary | None = None
+        alerts_summary: AlertMatchingSummary | None = None
         metrics_summary: MetricsStageSummary | None = None
         reporting_summary: AutomatedReportingSummary | None = None
         v2_reporting_summary: AutomatedReportingSummary | None = None
@@ -322,6 +330,24 @@ async def run_pipeline_once(
                 except Exception as exc:
                     detection_status = "failed"
                     errors.append(sanitize_text(f"detection: {type(exc).__name__}: {exc}"))
+
+            # 5.25. V2.6 subscriber alert matching (strictly isolated from ingestion/detection status).
+            if alerts_fn is not None:
+                try:
+                    created_ids_for_alerts = (
+                        detection_summary.created_event_ids
+                        if detection_summary is not None
+                        else ()
+                    )
+                    alerts_summary = await alerts_fn(
+                        session_factory,
+                        as_of=started_at,
+                        candidate_event_ids=created_ids_for_alerts,
+                    )
+                    if alerts_summary.errors:
+                        errors.extend(f"alerts: {e}" for e in alerts_summary.errors)
+                except Exception as exc:
+                    errors.append(sanitize_text(f"alerts: {type(exc).__name__}: {exc}"))
 
             # 5.5. V2.5 60-minute sentiment and on-chain activity snapshots (isolated from ingestion/detection).
             if metrics_fn is not None:
@@ -403,6 +429,17 @@ async def run_pipeline_once(
                 ),
                 "recovered_pipeline_runs": recovered_pipelines,
                 "recovered_ingestion_runs": recovered_ingestions,
+                "v2_6_alerts": (
+                    {
+                        "rules_evaluated": alerts_summary.rules_evaluated,
+                        "events_inspected": alerts_summary.events_inspected,
+                        "deliveries_created": alerts_summary.deliveries_created,
+                        "deliveries_deduplicated": alerts_summary.deliveries_deduplicated,
+                        "errors_count": len(alerts_summary.errors),
+                    }
+                    if alerts_summary is not None
+                    else None
+                ),
                 "v2_5_metrics": (
                     {
                         "sentiment_due": metrics_summary.sentiment_due,
@@ -480,6 +517,7 @@ async def run_pipeline_once(
                 detection_status=detection_status,
                 detection_skip_reason=detection_skip_reason,
                 detection_summary=detection_summary,
+                alerts_summary=alerts_summary,
                 metrics_summary=metrics_summary,
                 reporting_summary=reporting_summary,
                 v2_reporting_summary=v2_reporting_summary,

@@ -9,6 +9,7 @@ import { truncateAddress } from "@/lib/format";
 
 export function WalletAuthControl() {
   const {
+    isAuthenticated,
     isAdmin,
     walletAddress,
     loading,
@@ -27,11 +28,14 @@ export function WalletAuthControl() {
 
   return (
     <div className="relative flex items-center gap-2">
-      {isAdmin && walletAddress ? (
+      {isAuthenticated && walletAddress ? (
         <>
-          <Badge variant="positive" className="hidden items-center gap-1 text-[10px] sm:inline-flex">
+          <Badge
+            variant={isAdmin ? "positive" : "secondary"}
+            className="hidden items-center gap-1 text-[10px] sm:inline-flex"
+          >
             <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-            Admin
+            {isAdmin ? "Admin" : "Subscriber"}
           </Badge>
           <span
             title={walletAddress}
@@ -58,7 +62,7 @@ export function WalletAuthControl() {
           className="h-7 px-2.5 text-[11px]"
         >
           <Wallet className="mr-1.5 h-3 w-3" aria-hidden="true" />
-          {authenticating ? "Signing in…" : "Admin Login"}
+          {authenticating ? "Signing in…" : "Connect Wallet"}
         </Button>
       )}
 

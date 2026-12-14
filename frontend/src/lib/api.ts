@@ -9,6 +9,10 @@
 import type {
   AiReportDetail,
   AiReportSummary,
+  AlertAcknowledgementResponse,
+  AlertDelivery,
+  AlertRule,
+  AlertRuleDeleteResponse,
   AssetDetailResponse,
   AssetPoolLink,
   AssetSummary,
@@ -39,6 +43,8 @@ import type {
   TelegramDestination,
   TelegramStatusResponse,
   TokenMarketSnapshot,
+  WatchlistItem,
+  WorkspaceFeedResponse,
 } from "@/types/api";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
@@ -83,7 +89,9 @@ function buildQuery(params: Record<string, string | number | boolean | null | un
 
 async function requestJson<T>(
   path: string,
-  arg: AbortSignal | { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal } = {}
+  arg:
+    | AbortSignal
+    | { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<T> {
   const options =
     arg instanceof AbortSignal ? { signal: arg } : arg;
@@ -132,6 +140,10 @@ async function requestJson<T>(
       // Fall back to generic status message when response body is not JSON.
     }
     throw new ApiError(detail, { status: response.status, endpoint: path });
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return (await response.json()) as T;
@@ -522,4 +534,159 @@ export async function fetchLatestOnchainActivity(
   signal?: AbortSignal
 ): Promise<OnchainActivityLatestResponse> {
   return requestJson<OnchainActivityLatestResponse>("/api/v1/onchain/activity/latest", signal);
+}
+
+// --- V2.6-C2 Subscriber Workspace Endpoints ---
+
+export async function fetchWorkspaceWatchlist(
+  options: { limit?: number; offset?: number; signal?: AbortSignal } = {}
+): Promise<PaginatedResponse<WatchlistItem>> {
+  const qs = buildQuery({
+    limit: options.limit ?? 100,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<WatchlistItem>>(
+    `/api/v1/workspace/watchlist${qs}`,
+    options.signal
+  );
+}
+
+export async function addWorkspaceWatchlistItem(payload: {
+  assetId?: string;
+  poolId?: string;
+  notes?: string;
+}): Promise<WatchlistItem> {
+  return requestJson<WatchlistItem>("/api/v1/workspace/watchlist", {
+    method: "POST",
+    body: {
+      asset_id: payload.assetId ?? null,
+      pool_id: payload.poolId ?? null,
+      notes: payload.notes?.trim() ? payload.notes.trim() : null,
+    },
+  });
+}
+
+export async function deleteWorkspaceWatchlistItem(watchlistId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/workspace/watchlist/${encodeURIComponent(watchlistId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function fetchWorkspaceFeed(
+  options: {
+    minSeverity?: IntelligenceSeverity | "";
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<WorkspaceFeedResponse> {
+  const qs = buildQuery({
+    min_severity: options.minSeverity || undefined,
+    limit: options.limit ?? 50,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<WorkspaceFeedResponse>(`/api/v1/workspace/feed${qs}`, options.signal);
+}
+
+export async function fetchWorkspaceAlertRules(
+  options: { limit?: number; offset?: number; signal?: AbortSignal } = {}
+): Promise<PaginatedResponse<AlertRule>> {
+  const qs = buildQuery({
+    limit: options.limit ?? 100,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<AlertRule>>(
+    `/api/v1/workspace/alerts/rules${qs}`,
+    options.signal
+  );
+}
+
+export async function createWorkspaceAlertRule(payload: {
+  assetId?: string | null;
+  poolId?: string | null;
+  eventTypes: string[];
+  minSeverity: IntelligenceSeverity;
+  minSignificanceScore?: string | null;
+  isEnabled?: boolean;
+}): Promise<AlertRule> {
+  return requestJson<AlertRule>("/api/v1/workspace/alerts/rules", {
+    method: "POST",
+    body: {
+      asset_id: payload.assetId || null,
+      pool_id: payload.poolId || null,
+      event_types: payload.eventTypes,
+      min_severity: payload.minSeverity,
+      min_significance_score:
+        payload.minSignificanceScore && payload.minSignificanceScore.trim().length > 0
+          ? payload.minSignificanceScore.trim()
+          : null,
+      is_enabled: payload.isEnabled ?? true,
+    },
+  });
+}
+
+export async function updateWorkspaceAlertRule(
+  ruleId: string,
+  payload: {
+    eventTypes?: string[];
+    minSeverity?: IntelligenceSeverity;
+    minSignificanceScore?: string | null;
+    isEnabled?: boolean;
+  }
+): Promise<AlertRule> {
+  const body: Record<string, unknown> = {};
+  if (payload.eventTypes !== undefined) body.event_types = payload.eventTypes;
+  if (payload.minSeverity !== undefined) body.min_severity = payload.minSeverity;
+  if (payload.minSignificanceScore !== undefined) {
+    body.min_significance_score = payload.minSignificanceScore;
+  }
+  if (payload.isEnabled !== undefined) body.is_enabled = payload.isEnabled;
+  return requestJson<AlertRule>(
+    `/api/v1/workspace/alerts/rules/${encodeURIComponent(ruleId)}`,
+    {
+      method: "PATCH",
+      body,
+    }
+  );
+}
+
+export async function deleteWorkspaceAlertRule(
+  ruleId: string
+): Promise<AlertRuleDeleteResponse> {
+  return requestJson<AlertRuleDeleteResponse>(
+    `/api/v1/workspace/alerts/rules/${encodeURIComponent(ruleId)}`,
+    {
+      method: "DELETE",
+    }
+  );
+}
+
+export async function fetchWorkspaceAlertDeliveries(
+  options: {
+    unacknowledgedOnly?: boolean;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<AlertDelivery>> {
+  const qs = buildQuery({
+    unacknowledged_only: options.unacknowledgedOnly ? true : undefined,
+    limit: options.limit ?? 50,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<AlertDelivery>>(
+    `/api/v1/workspace/alerts/deliveries${qs}`,
+    options.signal
+  );
+}
+
+export async function acknowledgeWorkspaceAlertDelivery(
+  deliveryId: number
+): Promise<AlertAcknowledgementResponse> {
+  return requestJson<AlertAcknowledgementResponse>(
+    `/api/v1/workspace/alerts/deliveries/${deliveryId}/acknowledge`,
+    {
+      method: "POST",
+    }
+  );
 }

@@ -93,6 +93,8 @@ export interface IntelligenceEvent {
   metrics_json: Record<string, unknown>;
   source: string;
   dedupe_key: string;
+  significance_tier?: string | null;
+  significance_score?: string | null;
   detected_at: string;
   created_at: string;
 }
@@ -517,10 +519,14 @@ export interface AuthChallengeResponse {
   expires_at: string;
 }
 
+export type AuthRole = "admin" | "subscriber" | "public";
+
 export interface AuthSessionResponse {
   authenticated: boolean;
-  role: "admin" | "public";
+  role: AuthRole;
+  user_id?: string | null;
   wallet_address: string | null;
+  display_label?: string | null;
   expires_at: string | null;
   csrf_token: string | null;
   auth_configured: boolean;
@@ -674,4 +680,89 @@ export interface OnchainActivityLatestResponse {
   dex_aggregate: OnchainActivityScopeLatest;
   network: OnchainActivityScopeLatest;
   deferred_metrics_note: string;
+}
+
+// --- V2.6-C2 Subscriber Workspace Types ---
+
+export const SUPPORTED_INTELLIGENCE_EVENT_TYPES = [
+  "aggregated_price_move_1h",
+  "aggregated_price_move_24h",
+  "aggregated_price_move_7d",
+  "aggregated_volatility_spike",
+  "anomalous_trade",
+  "emerging_pool_activity",
+  "liquidity_shift",
+  "orderflow_imbalance",
+  "pool_snapshot_volume_spike",
+  "pool_volume_spike",
+  "price_dislocation",
+  "token_multi_pool_activity",
+  "tracked_pool_liquidity_comparison",
+  "tracked_pool_price_divergence",
+  "unclassified_holder_concentration",
+  "wallet_owner_concentration",
+] as const;
+
+export type SupportedIntelligenceEventType =
+  (typeof SUPPORTED_INTELLIGENCE_EVENT_TYPES)[number];
+
+export interface WatchlistItem {
+  id: string;
+  target_type: "asset" | "pool";
+  asset_id: string | null;
+  pool_id: string | null;
+  asset_symbol: string | null;
+  asset_name: string | null;
+  asset_mint_address: string | null;
+  pool_name: string | null;
+  pool_address: string | null;
+  pool_monitoring_status: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface WorkspaceFeedResponse {
+  watched_targets_count: number;
+  items: IntelligenceEvent[];
+  pagination: PaginationMeta;
+}
+
+export interface AlertRule {
+  id: string;
+  asset_id: string | null;
+  pool_id: string | null;
+  event_types: string[];
+  min_severity: IntelligenceSeverity;
+  min_significance_score: string | null;
+  is_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AlertRuleDeleteResponse {
+  rule_id: string;
+  outcome: "deleted" | "disabled";
+}
+
+export interface AlertDelivery {
+  id: number;
+  rule_id: string;
+  intelligence_event_id: string;
+  event_type: string;
+  severity: string;
+  significance_tier: string | null;
+  significance_score: string | null;
+  title: string;
+  summary: string | null;
+  detected_at: string;
+  triggered_at: string;
+  acknowledged: boolean;
+  acknowledged_at: string | null;
+  matched_snapshot: Record<string, unknown>;
+}
+
+export interface AlertAcknowledgementResponse {
+  delivery_id: number;
+  acknowledged_at: string;
+  created: boolean;
 }

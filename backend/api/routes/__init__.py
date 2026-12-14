@@ -11,6 +11,7 @@ from backend.api.routes.onchain import router as onchain_router
 from backend.api.routes.pools import router as pools_router
 from backend.api.routes.reports import router as reports_router
 from backend.api.routes.sentiment import router as sentiment_router
+from backend.api.routes.workspace import router as workspace_router
 
 __all__ = [
     "health_router",
@@ -26,4 +27,5 @@ __all__ = [
     "onchain_router",
     "reports_router",
     "sentiment_router",
+    "workspace_router",
 ]

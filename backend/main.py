@@ -32,6 +32,7 @@ from backend.api.routes import (
     pools_router,
     reports_router,
     sentiment_router,
+    workspace_router,
 )
 from backend.config import DatabaseSettings, get_database_settings
 from backend.db.session import create_engine_from_settings, create_session_factory
@@ -90,6 +91,7 @@ def create_app(
             request.method != "GET"
             or request.url.path.startswith("/api/v1/auth/")
             or request.url.path.startswith("/api/v1/admin/")
+            or request.url.path.startswith("/api/v1/workspace/")
         ):
             response.headers["Cache-Control"] = "no-store"
         elif request.url.path.startswith("/api/v1/") and response.status_code == 200:
@@ -114,6 +116,7 @@ def create_app(
     app.include_router(onchain_router)
     app.include_router(reports_router)
     app.include_router(sentiment_router)
+    app.include_router(workspace_router)
 
     return app
 
