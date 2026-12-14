@@ -1,0 +1,30 @@
+# SMIP Automated Research Pipeline — User-level systemd oneshot service template
+#
+# Review before installing to ~/.config/systemd/user/smip-pipeline.service:
+#   1. Replace `%h/projects/smip_coinverse` with your actual repository path if different.
+#   2. Keep all secrets exclusively in `<WorkingDirectory>/.env` (chmod 600).
+#   3. Do NOT enable this oneshot service directly; enable `smip-pipeline.timer` instead.
+
+[Unit]
+Description=SMIP Automated Market Intelligence Pipeline (User One-Shot)
+Documentation=file://%h/projects/smip_coinverse/docs/OPERATIONS.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/smip_coinverse
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+ExecStart=%h/projects/smip_coinverse/.venv/bin/python -m backend.scripts.run_pipeline --once --db-wait-timeout 30
+
+Restart=no
+TimeoutStartSec=10min
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+UMask=0077
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=smip-pipeline

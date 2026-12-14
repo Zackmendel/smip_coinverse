@@ -209,21 +209,113 @@ sudo systemctl disable --now smip-pipeline.timer
 
 ---
 
-## 7. PostgreSQL Backup and Recovery Considerations
+## 7. V2 Authentication, Rate Limiting, Quotas & Housekeeping Operations
 
-PostgreSQL is SMIP's sole source of truth (including immutable `raw_api_responses`, `report_evidence`, and `report_approvals`).
+### 7.1 Wallet Authentication & Trusted-Proxy Requirements
+- Configure in `.env` (`chmod 600`, never in systemd units or backups):
+  - `SMIP_ADMIN_WALLET_ADDRESS`: authorised Solana Base58 Ed25519 public key for the bootstrap administrator (idempotently reconciled into `users`).
+  - `SMIP_AUTH_SESSION_SECRET`: random secret of at least 32 characters (e.g., `openssl rand -hex 32`); missing or short secrets fail closed (`503`).
+  - `SMIP_AUTH_TRUST_PROXY_HEADERS=false` by default. Set to `true` **only** when FastAPI runs behind a trusted reverse proxy (Nginx/Caddy/ALB) that overwrites client-supplied `X-Forwarded-For` and `X-Forwarded-Proto`.
+- **Important:** Never request, store, or back up wallet private keys. Rotating `SMIP_AUTH_SESSION_SECRET` invalidates active sessions and resets active HMAC rate-limit windows cleanly.
 
-- **Logical backup (recommended before upgrades or schema migrations):**
+### 7.2 Distributed PostgreSQL Rate Limiting (`0016_rate_limiting`)
+- Rate limits are stored in the PostgreSQL `UNLOGGED` table `api_rate_limit_buckets` (shared across Uvicorn workers; resets on unclean PostgreSQL crash).
+- Defaults (configurable in `.env`, see `.env.example`):
+  - `POST /api/v1/auth/challenge`: `10/min` per IP, `5/min` per validated wallet.
+  - `POST /api/v1/auth/verify`: `10/min` per IP, `5/min` per validated wallet.
+  - `POST/PATCH/DELETE /api/v1/workspace/*` & `/api/v1/admin/*`: `60/min` per authenticated user.
+  - Public `GET /api/v1/*`: `120/min` per IP (`/health` exempted).
+- Auth and authenticated mutations **fail closed** (`503`) if PostgreSQL is unreachable; public read-only `GET` uses `SMIP_RATE_LIMIT_PUBLIC_GET_FAILURE_MODE` (`fallback_memory` emergency limiter by default, or `fail_closed`).
+
+### 7.3 Shared Gemini Budget, Subscriber Research Queue & Housekeeping
+- **Shared V2 Gemini ceiling:** Public hierarchical reports and subscriber private research requests share `3` actual Gemini calls per pipeline cycle and `16` calls per UTC day (`2/cycle`, `6/day` when V1 reporting policy is active), tracked atomically via `report_trigger_claims`.
+- **Subscriber quota:** `5` research requests per subscriber per UTC day (`V2_SUBSCRIBER_DAILY_RESEARCH_QUOTA`).
+- **Automated 6-hour housekeeping:** Prunes `admin_auth_challenges` (> 24h expired/consumed), `admin_auth_sessions` (> 7d revoked/expired), and expired `api_rate_limit_buckets` in bounded batches of `1000` rows per table inside `run_pipeline_once()`, without touching business or append-only tables.
+- **[SAFE / READ-ONLY] Inspect operational health, Gemini usage, queue, and housekeeping:**
   ```bash
-  # Native PostgreSQL:
-  pg_dump -Fc -U smip_migrator -h 127.0.0.1 -p 5432 smip > /var/backups/smip_$(date -u +%Y%m%dT%H%M%SZ).dump
+  .venv/bin/python -m backend.scripts.preflight
+  .venv/bin/python -m backend.scripts.monitor
+  curl -fsS http://127.0.0.1:8000/health
+  ```
 
-  # Docker Compose PostgreSQL:
-  docker exec smip-postgres pg_dump -Fc -U smip_migrator smip > /var/backups/smip_$(date -u +%Y%m%dT%H%M%SZ).dump
-  ```
-- **Restore to a clean database:**
-  ```bash
-  pg_restore -U smip_migrator -h 127.0.0.1 -p 5432 -d smip --clean --if-exists /var/backups/<backup_file>.dump
-  ```
-- Restrict backup directory permissions (`chmod 700 /var/backups/smip`) and store off-host encrypted copies for production deployments.
-- Pause `smip-pipeline.timer` (`sudo systemctl stop smip-pipeline.timer`) before performing a destructive restore, then verify with `backend.scripts.preflight` and `backend.scripts.monitor` before re-enabling.
+---
+
+## 8. User-Level systemd Deployment Templates (No Root Required)
+
+Review-first user-level templates live under `deploy/systemd/user/`:
+- `deploy/systemd/user/smip-api.service` (FastAPI on `127.0.0.1:8000`, `Restart=on-failure`)
+- `deploy/systemd/user/smip-pipeline.service` & `deploy/systemd/user/smip-pipeline.timer` (15-minute pipeline)
+- `deploy/systemd/user/smip-backup.service` & `deploy/systemd/user/smip-backup.timer` (daily 03:15 backup)
+
+**[STATE-CHANGING] Review and install manually when ready:**
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/systemd/user/smip-*.service deploy/systemd/user/smip-*.timer ~/.config/systemd/user/
+# Review paths in ~/.config/systemd/user/smip-*.service before enabling
+systemd-analyze --user verify ~/.config/systemd/user/smip-api.service ~/.config/systemd/user/smip-pipeline.timer ~/.config/systemd/user/smip-backup.timer
+systemctl --user daemon-reload
+systemctl --user enable --now smip-api.service smip-pipeline.timer smip-backup.timer
+```
+
+**[SAFE / READ-ONLY] Inspect user-level services and logs:**
+```bash
+systemctl --user status smip-api.service smip-pipeline.timer smip-backup.timer
+systemctl --user list-timers 'smip-*'
+journalctl --user -u smip-api.service -u smip-pipeline.service -u smip-backup.service -n 100 --no-pager
+```
+
+---
+
+## 9. PostgreSQL Backup, Verification & Restore Runbook
+
+> **Data Sensitivity Warning:** PostgreSQL backups contain sensitive subscriber allowlist wallets, personal watchlists, alert rules, private research reports, and operational audit records. Store production backups on **encrypted storage** with **protected off-site replication** and strict access controls. Never expose backup directories via FastAPI, Next.js, or git (`/backups` is gitignored).
+
+### 9.1 Create and Verify a Backup `[STATE-CHANGING — NON-DESTRUCTIVE]`
+Uses PostgreSQL custom format (`pg_dump --format=custom --compress=6 --no-owner`), verifies archive TOC with `pg_restore --list`, writes a `.sha256` sidecar, enforces `0700` directory / `0600` file permissions, and prunes old backups (`retention=14d`, `keep_min=3`) **only after** the new backup passes verification:
+```bash
+# Auto-detects native pg_dump or running smip-postgres Docker container:
+.venv/bin/python -m backend.scripts.backup_db
+
+# Explicit Docker container mode:
+.venv/bin/python -m backend.scripts.backup_db --docker-container smip-postgres --retention-days 14
+```
+Output convention: `backups/postgres/smip_<dbname>_<YYYYMMDDTHHMMSSZ>.dump` + `.dump.sha256`.
+
+### 9.2 Isolated Restore Drill (Recommended Periodic Test) `[STATE-CHANGING — ISOLATED DB]`
+Never defaults to the primary database. Requires matching `--target-db` and `--confirm-target`:
+```bash
+# 1. Restore into a fresh isolated database and run automated post-restore checks
+#    (SHA-256, pg_restore --list, Alembic revision, 19 critical V2 tables, triggers, smip_app read):
+.venv/bin/python -m backend.scripts.restore_db \
+  --backup-file backups/postgres/<backup_file>.dump \
+  --target-db smip_restore_drill \
+  --confirm-target smip_restore_drill \
+  --create-target-db \
+  --docker-container smip-postgres
+
+# 2. [DESTRUCTIVE — ISOLATED DRILL DB ONLY] Drop the disposable drill database after verification:
+docker exec smip-postgres psql -U smip_migrator -d postgres -c "DROP DATABASE smip_restore_drill;"
+```
+
+### 9.3 Production Disaster Recovery `[DESTRUCTIVE]`
+1. Pause scheduled writers before restoring:
+   ```bash
+   systemctl --user stop smip-pipeline.timer smip-api.service
+   ```
+2. Ensure roles `smip_migrator` (owner/DDL) and `smip_app` (least-privilege DML) exist on the PostgreSQL instance (see `database/init/`).
+3. Restore into a clean target database (explicit `--allow-primary-restore` required if targeting the configured primary DB name):
+   ```bash
+   .venv/bin/python -m backend.scripts.restore_db \
+     --backup-file backups/postgres/<backup_file>.dump \
+     --target-db smip \
+     --confirm-target smip \
+     --allow-primary-restore \
+     --docker-container smip-postgres
+   ```
+4. Verify Alembic migration head, preflight, and operational monitor:
+   ```bash
+   .venv/bin/alembic -c database/alembic.ini current
+   .venv/bin/python -m backend.scripts.preflight
+   .venv/bin/python -m backend.scripts.monitor
+   ```
+5. Restart `smip-api.service` and `smip-pipeline.timer` and confirm `GET /health` returns HTTP `200`.

@@ -3,11 +3,13 @@
 Local dev server (loopback-only):
     uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 
-TODO(security): Step 3.3 adds local/trusted-network report review endpoints
-(`POST /api/v1/reports/{report_id}/...`) using a temporary client-supplied
-`reviewer` field. Do NOT expose this API publicly until full authentication
-(e.g., Supabase Auth JWT verification), RBAC reviewer roles, CSRF protection,
-and rate limiting are implemented.
+Security posture (V2.4–V2.7):
+- Solana wallet signature authentication (SIWS + Ed25519 + revocable PostgreSQL sessions)
+  with live `users.role` authorization (`admin` / `subscriber`).
+- HttpOnly / SameSite=Lax / HTTPS-aware `__Host-` session cookies, per-session CSRF token,
+  and Origin/Referer allow-list enforcement on all state-changing routes.
+- Distributed PostgreSQL UNLOGGED fixed-window rate limiting on auth, workspace/admin
+  mutations, and public read endpoints.
 """
 
 from collections.abc import AsyncIterator
@@ -127,6 +129,10 @@ def create_app(
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"
+        )
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if (
             request.method != "GET"

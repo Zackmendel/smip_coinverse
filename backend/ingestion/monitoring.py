@@ -75,6 +75,13 @@ class OperationalStatusReport:
     gemini_configured: bool | None = None
     gemini_model: str | None = None
     auto_reports_enabled: bool | None = None
+    gemini_attempts_today_utc: int = 0
+    subscriber_requests_pending: int = 0
+    subscriber_requests_claimed: int = 0
+    subscriber_requests_stale_leases: int = 0
+    last_housekeeping_status: str | None = None
+    last_housekeeping_ran_at: str | None = None
+    last_housekeeping_deleted_total: int = 0
 
 
 # Default freshness SLAs in minutes per observation table
@@ -260,6 +267,58 @@ async def collect_operational_status(
                 )
             )
 
+        utc_day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        gemini_attempts_today = int(
+            (
+                await session.execute(
+                    text(
+                        "SELECT COALESCE(SUM(attempts), 0) "
+                        "FROM report_trigger_claims "
+                        "WHERE last_attempt_at >= :day_start"
+                    ),
+                    {"day_start": utc_day_start},
+                )
+            ).scalar_one()
+        )
+
+        req_counts = (
+            await session.execute(
+                text(
+                    "SELECT "
+                    "SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN status = 'claimed' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN status = 'claimed' AND lease_expires_at < :now_utc THEN 1 ELSE 0 END) "
+                    "FROM user_research_requests"
+                ),
+                {"now_utc": now},
+            )
+        ).one()
+        sub_pending = int(req_counts[0] or 0)
+        sub_claimed = int(req_counts[1] or 0)
+        sub_stale = int(req_counts[2] or 0)
+
+        hk_row = (
+            await session.execute(
+                text(
+                    "SELECT metadata_json->'v2_7_housekeeping' "
+                    "FROM pipeline_runs "
+                    "WHERE metadata_json ? 'v2_7_housekeeping' "
+                    "ORDER BY started_at DESC LIMIT 1"
+                )
+            )
+        ).scalar_one_or_none()
+        last_hk_status: str | None = None
+        last_hk_ran_at: str | None = None
+        last_hk_deleted = 0
+        if isinstance(hk_row, dict):
+            last_hk_status = str(hk_row.get("status")) if hk_row.get("status") else None
+            last_hk_ran_at = str(hk_row.get("ran_at")) if hk_row.get("ran_at") else None
+            last_hk_deleted = (
+                int(hk_row.get("challenges_deleted") or 0)
+                + int(hk_row.get("sessions_deleted") or 0)
+                + int(hk_row.get("rate_limit_buckets_deleted") or 0)
+            )
+
     return OperationalStatusReport(
         checked_at=now,
         freshness=tuple(freshness_rows),
@@ -272,6 +331,13 @@ async def collect_operational_status(
         gemini_configured=gemini_configured,
         gemini_model=gemini_model,
         auto_reports_enabled=auto_reports_enabled,
+        gemini_attempts_today_utc=gemini_attempts_today,
+        subscriber_requests_pending=sub_pending,
+        subscriber_requests_claimed=sub_claimed,
+        subscriber_requests_stale_leases=sub_stale,
+        last_housekeeping_status=last_hk_status,
+        last_housekeeping_ran_at=last_hk_ran_at,
+        last_housekeeping_deleted_total=last_hk_deleted,
     )
 
 
@@ -341,4 +407,15 @@ def format_operational_report(report: OperationalStatusReport) -> list[str]:
                 f"    - {c.trigger_type}: claims={c.total_claims} completed={c.completed_claims} "
                 f"failed={c.failed_claims} active={c.active_claims} attempts={c.total_attempts}"
             )
+    lines.append("")
+    lines.append("  V2.6–V2.7 Operational Telemetry:")
+    lines.append(f"    - shared_gemini_attempts_today_utc: {report.gemini_attempts_today_utc}")
+    lines.append(
+        f"    - subscriber_research_queue: pending={report.subscriber_requests_pending} "
+        f"claimed={report.subscriber_requests_claimed} stale_leases={report.subscriber_requests_stale_leases}"
+    )
+    lines.append(
+        f"    - housekeeping: status={report.last_housekeeping_status or 'never_run'} "
+        f"ran_at={report.last_housekeeping_ran_at or 'n/a'} deleted={report.last_housekeeping_deleted_total}"
+    )
     return lines

@@ -165,12 +165,16 @@ async def list_reports_endpoint(
             return PaginatedResponse(items=[], pagination=PaginationMeta(total=0, limit=limit, offset=offset))
         pool_id = found[0].id
 
+    if effective_visibility == "private":
+        return PaginatedResponse(items=[], pagination=PaginationMeta(total=0, limit=limit, offset=offset))
+
     rows, total = await reports_repo.list_ai_reports(
         session,
         scope_type=scope,
         status=effective_status,
         report_type=report_type,
         visibility=effective_visibility,
+        exclude_private=True,
         publication_status=effective_publication_status,
         public_only=effective_public_only,
         asset_id=asset_id,
@@ -231,6 +235,10 @@ async def get_report_detail(
     if found is None:
         raise HTTPException(status_code=404, detail="Report not found")
     report, evidence, approvals = found
+
+    # Private subscriber reports are strictly owner-scoped under /api/v1/workspace/reports/*.
+    if report.visibility == "private":
+        raise HTTPException(status_code=404, detail="Report not found")
 
     if admin is None and not _is_publicly_accessible_report(report):
         raise HTTPException(status_code=404, detail="Report not found")
@@ -314,8 +322,7 @@ async def _apply_decision(
     summary="Approve a report in review (in_review -> approved)",
     description=(
         "Records an append-only `approved` decision in `report_approvals` and transitions the "
-        "report to `approved` without triggering publication. "
-        "Temporary local/trusted-network endpoint; `reviewer` is not an authenticated identity."
+        "report to `approved` without triggering publication. Requires authenticated administrator session."
     ),
 )
 async def approve_report_endpoint(
@@ -342,7 +349,7 @@ async def approve_report_endpoint(
     description=(
         "Records an append-only `changes_requested` decision with required notes in "
         "`report_approvals` and returns the report to `draft` while preserving all prior history. "
-        "Temporary local/trusted-network endpoint; `reviewer` is not an authenticated identity."
+        "Requires authenticated administrator session."
     ),
 )
 async def request_changes_endpoint(
@@ -369,7 +376,7 @@ async def request_changes_endpoint(
     description=(
         "Records an append-only `rejected` decision with required notes in `report_approvals` "
         "and transitions the report to `rejected`. Rejected reports cannot be approved or published. "
-        "Temporary local/trusted-network endpoint; `reviewer` is not an authenticated identity."
+        "Requires authenticated administrator session."
     ),
 )
 async def reject_report_endpoint(
@@ -394,10 +401,10 @@ async def reject_report_endpoint(
     response_model=ReportPublishResponse,
     summary="Publish an approved or published research report to a Telegram destination",
     description=(
-        "Publishes an eligible (`approved` or `published`) report to the requested Telegram "
+        "Publishes an eligible (`approved` or `published`) non-private report to the requested Telegram "
         "destination (`channel` or `private_chat`) over HTTPS, records the outcome in "
         "`report_publications`, and transitions `approved` -> `published` upon confirmed delivery. "
-        "Local/trusted-network endpoint; authentication must be enabled before public deployment."
+        "Requires authenticated administrator session; private subscriber reports are blocked."
     ),
 )
 async def publish_report_telegram_endpoint(

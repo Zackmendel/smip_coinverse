@@ -486,7 +486,7 @@ async def submit_private_report_for_review(
 
     try:
         report, evidence, approvals = await reports_repo.submit_report_for_review(
-            session, report_id
+            session, report_id, allow_private=True
         )
     except reports_repo.InvalidReportTransitionError as exc:
         raise ResearchConflictError(str(exc)) from exc
@@ -525,6 +525,7 @@ async def record_private_report_review_decision(
             decision=decision,
             reviewer=reviewer,
             notes=notes,
+            allow_private=True,
         )
     except reports_repo.InvalidReportTransitionError as exc:
         raise ResearchConflictError(str(exc)) from exc

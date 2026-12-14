@@ -176,6 +176,14 @@ def _consume_fallback_memory_bucket(
         map_key = (bucket_key, window_start_epoch)
         next_count = _FALLBACK_BUCKETS.get(map_key, 0) + 1
         _FALLBACK_BUCKETS[map_key] = next_count
+        if not (next_count <= limit):
+            logger.warning(
+                "rate_limit_rejected scope=%s retry_after_s=%d fallback=true",
+                bucket_key.split(":", 2)[0] + ":" + bucket_key.split(":", 2)[1]
+                if bucket_key.count(":") >= 2
+                else "unknown",
+                retry_after_seconds,
+            )
         return RateLimitDecision(
             allowed=(next_count <= limit),
             retry_after_seconds=retry_after_seconds,
@@ -262,7 +270,14 @@ async def consume_rate_limit_bucket(
                 ).scalar_one()
             )
             await rl_session.commit()
-        return RateLimitDecision(allowed=(count <= limit), retry_after_seconds=retry_after)
+        allowed = count <= limit
+        if not allowed:
+            logger.warning(
+                "rate_limit_rejected scope=%s retry_after_s=%d fallback=false",
+                scope,
+                retry_after,
+            )
+        return RateLimitDecision(allowed=allowed, retry_after_seconds=retry_after)
     except Exception as exc:
         if failure_policy == "fallback_memory":
             logger.warning(

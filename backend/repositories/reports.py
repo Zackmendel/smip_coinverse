@@ -93,6 +93,7 @@ async def list_ai_reports(
     status: str | None = None,
     report_type: str | None = None,
     visibility: str | None = None,
+    exclude_private: bool = False,
     publication_status: str | None = None,
     validation_status: str | None = None,
     public_only: bool = False,
@@ -113,6 +114,8 @@ async def list_ai_reports(
         base = base.where(AiReport.report_type == report_type)
     if visibility is not None:
         base = base.where(AiReport.visibility == visibility)
+    if exclude_private:
+        base = base.where(AiReport.visibility != "private")
     if publication_status is not None:
         base = base.where(AiReport.publication_status == publication_status)
     if validation_status is not None:
@@ -294,6 +297,8 @@ async def list_report_relations(
 async def submit_report_for_review(
     session: AsyncSession,
     report_id: uuid.UUID,
+    *,
+    allow_private: bool = False,
 ) -> tuple[AiReport, list[ReportEvidence], list[ReportApproval]]:
     """Transition a draft report to `in_review` under a row-level lock.
 
@@ -306,7 +311,7 @@ async def submit_report_for_review(
             select(AiReport).where(AiReport.id == report_id).with_for_update()
         )
     ).scalar_one_or_none()
-    if report is None:
+    if report is None or (not allow_private and report.visibility == "private"):
         raise ReportNotFoundError(report_id)
 
     if report.status not in SUBMIT_FOR_REVIEW_ALLOWED_FROM:
@@ -332,6 +337,7 @@ async def record_report_review_decision(
     decision: ReviewDecision,
     reviewer: str,
     notes: str | None = None,
+    allow_private: bool = False,
 ) -> tuple[AiReport, ReportApproval, list[ReportEvidence], list[ReportApproval]]:
     """Atomically record a human review decision and transition report status.
 
@@ -357,7 +363,7 @@ async def record_report_review_decision(
             select(AiReport).where(AiReport.id == report_id).with_for_update()
         )
     ).scalar_one_or_none()
-    if report is None:
+    if report is None or (not allow_private and report.visibility == "private"):
         raise ReportNotFoundError(report_id)
 
     if report.status not in REVIEW_DECISION_ALLOWED_FROM:
@@ -418,6 +424,14 @@ async def begin_report_publication(
     ).scalar_one_or_none()
     if report is None:
         raise ReportNotFoundError(report_id)
+
+    if report.visibility == "private":
+        raise InvalidReportTransitionError(
+            report_id=report_id,
+            action=f"publish_{channel}_{destination}",
+            current_status="private_visibility_blocked",
+            allowed_from=("public", "internal"),
+        )
 
     if report.status not in PUBLISH_ALLOWED_FROM:
         raise InvalidReportTransitionError(

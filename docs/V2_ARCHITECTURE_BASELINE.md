@@ -353,7 +353,7 @@ All changes below are **identified in advance** and strictly additive; none are 
 | **V2.4** | Research-First Editorial Homepage, Archive & Admin Wallet Auth | V2.3 | Migration `0013` (`0013_admin_wallet_auth`); editorial homepage API with per-section readiness envelope (`available`/`empty`/`stale`/`unavailable`/`not_implemented`); newspaper-style `/` homepage; V1 `MarketOverview` restored under `/markets`; upgraded `/reports` archive & `/reports/[slug]` reader; single-administrator Solana wallet authentication (Phantom, Ed25519, PostgreSQL challenges/sessions, HttpOnly cookies, CSRF) protecting Review Desk, internal reports, approvals & Telegram *(Completed)* | Homepage prioritises published research; Daily Brief leads; permanent URLs work; missing/stale/not-implemented V2.5 sections are explicitly labelled without fabricated values; no raw provider calls from frontend; public vs. admin boundaries enforced server-side |
 | **V2.5** | Market Sentiment & On-chain Intelligence | V2.3, V2.4 | Migration `0014` (`0014_sentiment_and_onchain_metrics`); deterministic composite sentiment methodology & history; DEX activity metrics; Solana network source assessment; report & homepage integration *(Planned)* | Sentiment reproducible from documented inputs; missing data handled transparently; DEX vs. network & account vs. owner strictly separated |
 | **V2.6** | Subscriber Intelligence Workspace | V2.4 | Migration `0015` (`0015_subscriber_workspace`, subject to future schema needs); multi-user/subscriber authorization & per-user ownership extending V2.4 wallet-auth foundation (no public registration or email/password); personal watchlists, alerts, research requests; private reports; Subscriber Review Desk; user-controlled Telegram *(Planned)* | Strict per-user data isolation; public reports independent of subscriber workflow; explicit user approval required for Telegram |
-| **V2.7** | Hardening & Production Readiness | V2.5, V2.6 | End-to-end pipeline, idempotency & performance tests; security review; API & auth rate limiting; expired challenge/session row cleanup; backup/restore drill; updated `docs/OPERATIONS.md` & `deploy/systemd/` *(Planned)* | Reliable scheduled ingestion & reporting; 100% evidence-backed published reports; rate-limited public/auth endpoints; responsive public pages; verified recovery |
+| **V2.7** | Hardening & Production Readiness | V2.5, V2.6 | Migration `0016_rate_limiting` (UNLOGGED distributed rate limiting); bounded 6h auth/operational housekeeping; targeted security review & private-report isolation fixes; V2.6–V2.7 observability & EXPLAIN checks; verified `pg_dump`/`pg_restore` backup & isolated restore drill; user-level systemd templates & updated `docs/OPERATIONS.md` *(Completed)* | Reliable scheduled ingestion & reporting; 100% evidence-backed published reports; rate-limited public/auth/mutation endpoints; verified backup/restore recovery |
 
 ---
 
@@ -604,7 +604,7 @@ Revises `0014_sentiment_and_onchain` (25-char revision ID `0015_subscriber_works
 
 ## 13. V2.7 — Hardening & Production Readiness
 
-> **Status:** V2.7-C1 & C2 Complete (`0016_rate_limiting` PostgreSQL UNLOGGED distributed rate limiting & bounded 6h auth/operational housekeeping); C3–C4 Planned  
+> **Status:** V2.7-C1 through C4 Complete (Distributed PostgreSQL UNLOGGED rate limiting, bounded 6h housekeeping, security review & remediations, V2.6–V2.7 observability, verified backup/restore drill, user-level systemd templates, and updated V2 Operations Runbook)  
 > **Depends On:** V2.5 & V2.6 (`0015_subscriber_workspace`)  
 > **Infrastructure Constraint:** PostgreSQL 16 only; zero Redis, Celery, or external rate-limiting infrastructure.
 
@@ -647,3 +647,35 @@ Revises `0014_sentiment_and_onchain` (25-char revision ID `0015_subscriber_works
 - **Failure isolation & telemetry:**
   - Exceptions are caught and isolated from ingestion, detection, reporting, and subscriber research (never flipping an otherwise healthy pipeline run to `failed`).
   - Persists `status`, `ran_at`, `challenges_deleted`, `sessions_deleted`, `rate_limit_buckets_deleted`, `batch_size`, `has_more`, `duration_ms`, `errors_count`, and `errors` in `PipelineRun.metadata_json["v2_7_housekeeping"]`.
+
+### 13.3 V2.7-C3 Security Review, Observability & Performance Validation
+
+- **Confirmed Security Findings & Remediations:**
+  1. **Medium — Private Subscriber Report Isolation on Admin `/api/v1/reports/*` & Telegram Publishing (Fixed):** Previously, `list_ai_reports()`, `get_report_detail()`, `submit_report_for_review()`, `record_report_review_decision()`, and `begin_report_publication()` did not block `visibility='private'` rows when called by an authenticated administrator, creating a risk of listing, mutating, or publishing a subscriber's private report to the admin Telegram channel. Fixed at both repository (`exclude_private=True`, `allow_private=False` default, explicit `visibility == 'private'` block in `begin_report_publication`) and route layers; private subscriber reports are strictly accessible only via owner-scoped `/api/v1/workspace/reports/*`.
+  2. **Low — Missing `Referrer-Policy` & `Content-Security-Policy` API Headers + Stale Docstrings (Fixed):** Added `Referrer-Policy: strict-origin-when-cross-origin` and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` in `backend/main.py` and removed obsolete V1 unauthenticated `TODO(security)` docstrings.
+  3. **Low — Unlogged Rate-Limit Rejections (Fixed):** Added privacy-safe structured `WARNING` logs (`rate_limit_rejected scope=... retry_after_s=... fallback=...`) in `backend/api/rate_limit.py` without logging raw IPs, wallet addresses, user IDs, tokens, or bucket keys.
+- **Observability Additions:**
+  - Extended `backend/ingestion/monitoring.py` (`collect_operational_status` / `format_operational_report`) to report `shared_gemini_attempts_today_utc`, `subscriber_research_queue` (`pending`, `claimed`, `stale_leases`), and latest `housekeeping` (`status`, `ran_at`, `deleted`).
+  - Extended `backend/scripts/preflight.py` to report non-secret `wallet_auth`, `rate_limiting`, and `shared_gemini_budget` readiness.
+- **Targeted Performance Validation (`EXPLAIN (ANALYZE, BUFFERS)` on local PostgreSQL 16 live dataset):**
+  - `public_reports_list`: `1.204 ms` | `private_reports_owner`: `0.067 ms` (`ix_ai_reports_owner_generated`) | `workspace_feed_events`: `0.078 ms` (`ix_intelligence_events_detected_at`) | `claim_pending_research`: `0.146 ms` (`ix_user_research_requests_claimable`) | `rate_limit_expiry_scan`: `0.031 ms` (`ix_api_rate_limit_buckets_expires`) | `daily_gemini_attempts`: `0.336 ms` (`ix_report_trigger_claims_last_attempt`). No N+1 queries or missing critical indexes found; no speculative indexes added.
+- **Remaining Accepted Risks / Deferred Items:**
+  - Per-subscriber verified Telegram destination onboarding remains deferred pending dedicated destination-verification schema/workflow approval.
+  - `UNLOGGED` rate-limit buckets reset on unclean PostgreSQL crash (accepted limitation).
+  - Pre-existing V1 offline unit tests in `test_report_approvals.py` and multi-login `test_telegram_publishing.py` construct pre-V2.6 `AdminSessionContext` without `user_id`/`role` or reuse the same admin wallet 6× in 1s (test-fixture updates only; no production defect).
+
+### 13.4 V2.7-C4 Backup, Restore & Deployment Operations
+
+- **Backup procedure (`backend/scripts/backup_db.py`):**
+  - Uses PostgreSQL custom format (`pg_dump --format=custom --compress=6 --no-owner`), supporting both native `pg_dump` and Docker Compose (`--docker-container smip-postgres`).
+  - Output convention: `backups/postgres/smip_<dbname>_<YYYYMMDDTHHMMSSZ>.dump` + `.dump.sha256` inside a `chmod 0700` directory with `chmod 0600` files (`/backups` gitignored).
+  - Enforces minimum free disk space (`256 MB` default), verifies archive TOC via `pg_restore --list` before atomic rename, and prunes older backups (`retention_days=14`, `keep_min=3`) **only after** a verified new backup succeeds.
+- **Restore procedure & live drill validation (`backend/scripts/restore_db.py`):**
+  - Requires explicit `--backup-file`, `--target-db`, and matching `--confirm-target`; refuses to restore over the primary database unless `--allow-primary-restore` is also passed.
+  - Verified live restore drill on `2026-12-14` (`backups/postgres/smip_smip_20261214T135841Z.dump`, 2,767,523 bytes, 329 TOC entries) into isolated database `smip_restore_drill_v27`: SHA-256 verified, `alembic_version = 0016_rate_limiting`, `19/19` critical V2 tables present, `6` user triggers active, `smip_app` read-only query succeeded (`public_published_reports=13`), and disposable drill DB dropped cleanly afterward.
+- **Deployment templates & Operations Runbook:**
+  - Review-first user-level systemd templates (no root/sudo required, not auto-installed) added under `deploy/systemd/user/`: `smip-api.service`, `smip-pipeline.service`, `smip-pipeline.timer`, `smip-backup.service`, `smip-backup.timer`.
+  - Complete V2 operations runbook updated in `docs/OPERATIONS.md`.
+- **Recovery limitations & manual production setup still required:**
+  - Backups contain sensitive subscriber and operational data; operators must provision encrypted at-rest storage and protected off-site backup replication before public production launch.
+  - TLS termination reverse proxy (Nginx/Caddy) with `SMIP_AUTH_TRUST_PROXY_HEADERS=true`, user-level systemd installation (`~/.config/systemd/user/` + `loginctl enable-linger`), and per-subscriber verified Telegram destination onboarding (deferred) remain manual/post-V2.7 steps.

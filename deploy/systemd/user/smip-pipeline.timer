@@ -1,0 +1,19 @@
+# SMIP Automated Research Pipeline — User-level systemd timer template
+#
+# Triggers `smip-pipeline.service` every 15 minutes.
+# PostgreSQL session advisory locking prevents overlapping runs.
+
+[Unit]
+Description=Run SMIP Automated Market Intelligence Pipeline every 15 minutes (User Timer)
+Documentation=file://%h/projects/smip_coinverse/docs/OPERATIONS.md
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:0/15
+RandomizedDelaySec=30s
+Persistent=true
+AccuracySec=15s
+Unit=smip-pipeline.service
+
+[Install]
+WantedBy=timers.target

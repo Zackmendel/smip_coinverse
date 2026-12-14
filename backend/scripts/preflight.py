@@ -94,6 +94,19 @@ async def run_preflight(
         f"  telegram_publishing:     channel_configured={settings.telegram_channel_configured} "
         f"private_chat_configured={settings.telegram_private_chat_configured}"
     )
+    lines.append(
+        f"  wallet_auth:             configured={settings.admin_auth_configured} "
+        f"trust_proxy_headers={settings.smip_auth_trust_proxy_headers}"
+    )
+    lines.append(
+        f"  rate_limiting:           enabled={settings.smip_rate_limit_enabled} "
+        f"public_get_failure_mode={settings.smip_rate_limit_public_get_failure_mode}"
+    )
+    lines.append(
+        f"  shared_gemini_budget:    v2_max_per_cycle={settings.v2_public_reports_max_per_cycle} "
+        f"v2_max_per_day={settings.v2_public_reports_max_per_day} "
+        f"subscriber_daily_quota={settings.v2_subscriber_daily_research_quota}"
+    )
 
     try:
         watchlist = load_watchlist(watchlist_path)

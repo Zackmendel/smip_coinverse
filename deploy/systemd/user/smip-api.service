@@ -1,0 +1,36 @@
+# SMIP FastAPI Backend — User-level systemd service template (no root/sudo required)
+#
+# Review before installing to ~/.config/systemd/user/smip-api.service:
+#   1. Replace `%h/projects/smip_coinverse` with your actual repository path if different.
+#   2. Keep all secrets exclusively in `<WorkingDirectory>/.env` (chmod 600).
+#      NEVER embed API keys, bot tokens, session secrets, or DB passwords in this unit file.
+#   3. Binds strictly to 127.0.0.1:8000; terminate TLS at a reverse proxy (Nginx/Caddy)
+#      and set SMIP_AUTH_TRUST_PROXY_HEADERS=true ONLY when behind that trusted proxy.
+#   4. Enable user lingering once if the service must survive logout: `loginctl enable-linger $USER`.
+
+[Unit]
+Description=SMIP FastAPI REST API (User Service)
+Documentation=file://%h/projects/smip_coinverse/docs/OPERATIONS.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/smip_coinverse
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+ExecStart=%h/projects/smip_coinverse/.venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 2
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+UMask=0077
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=smip-api
+
+[Install]
+WantedBy=default.target

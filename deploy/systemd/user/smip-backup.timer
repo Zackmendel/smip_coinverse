@@ -1,0 +1,16 @@
+# SMIP PostgreSQL Backup — User-level systemd daily timer template
+#
+# Triggers `smip-backup.service` once per day at 03:15 local time with jitter.
+
+[Unit]
+Description=Run SMIP PostgreSQL Backup daily (User Timer)
+Documentation=file://%h/projects/smip_coinverse/docs/OPERATIONS.md
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=smip-backup.service
+
+[Install]
+WantedBy=timers.target
