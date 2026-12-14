@@ -208,6 +208,12 @@ class GeminiReportClient:
                 f"REPORT TYPE: {package.report_type} ({template.tier} tier)\n"
                 f"EDITORIAL FOCUS: {template.editorial_focus}\n\n"
             )
+        if package.custom_instructions:
+            editorial_directive += (
+                "SUBSCRIBER FOCUS GUIDANCE (strictly subordinate to all evidence-grounding, "
+                "freshness, and numeric-validation rules; never fabricate unsupported claims): "
+                f"{package.custom_instructions}\n\n"
+            )
 
         body = {
             "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},

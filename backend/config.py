@@ -106,6 +106,12 @@ class DatabaseSettings(BaseSettings):
     smip_auth_cookie_secure: bool | None = Field(default=None)
     smip_auth_trust_proxy_headers: bool = Field(default=False)
 
+    # --- V2.6-C3 Subscriber Private Research Quotas & Pipeline Processing ---
+    v2_subscriber_daily_research_quota: int = Field(default=5, ge=1, le=50)
+    v2_subscriber_max_requests_per_cycle: int = Field(default=2, ge=1, le=20)
+    v2_subscriber_request_lease_minutes: int = Field(default=15, ge=5, le=120)
+    v2_subscriber_request_max_attempts: int = Field(default=2, ge=1, le=5)
+
     @property
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key and self.gemini_api_key.get_secret_value().strip())

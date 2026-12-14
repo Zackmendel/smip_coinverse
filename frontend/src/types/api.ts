@@ -766,3 +766,75 @@ export interface AlertAcknowledgementResponse {
   acknowledged_at: string;
   created: boolean;
 }
+
+// --- V2.6-C3 Private Research Requests & Subscriber Review Desk Types ---
+
+export type ResearchRequestReportType =
+  | "token_research"
+  | "price_movement"
+  | "onchain_activity";
+
+export type ResearchRequestScopeType = "asset" | "pool" | "ecosystem";
+
+export type ResearchRequestStatus = "pending" | "claimed" | "completed" | "failed";
+
+export interface ResearchRequest {
+  id: string;
+  quota_date_utc: string;
+  client_idempotency_key: string;
+  report_type: ResearchRequestReportType;
+  scope_type: ResearchRequestScopeType;
+  asset_id: string | null;
+  asset_symbol: string | null;
+  asset_name: string | null;
+  asset_mint_address: string | null;
+  pool_id: string | null;
+  pool_name: string | null;
+  pool_address: string | null;
+  custom_instructions: string | null;
+  status: ResearchRequestStatus;
+  attempts: number;
+  max_attempts: number;
+  next_retry_after: string | null;
+  resulting_report_id: string | null;
+  resulting_report_title: string | null;
+  resulting_report_status: string | null;
+  resulting_report_validation_status: string | null;
+  failure_kind: "transient" | "permanent" | null;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface ResearchRequestSubmitResponse {
+  created: boolean;
+  daily_quota: number;
+  used_today_utc: number;
+  remaining_today_utc: number;
+  request: ResearchRequest;
+}
+
+export interface ResearchRequestListResponse {
+  daily_quota: number;
+  used_today_utc: number;
+  remaining_today_utc: number;
+  items: ResearchRequest[];
+  pagination: PaginationMeta;
+}
+
+export interface SubscriberTelegramPreview {
+  report_id: string;
+  preview_html: string;
+  uses_custom_draft: boolean;
+  character_count: number;
+  max_length: number;
+  publishing_available: boolean;
+  publishing_status_reason: string;
+}
+
+export interface SubscriberTelegramStatus {
+  verified_destinations_supported: boolean;
+  status: "verification_workflow_pending_approval";
+  destinations: Array<Record<string, unknown>>;
+  note: string;
+}

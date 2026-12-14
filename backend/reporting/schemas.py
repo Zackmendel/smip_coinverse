@@ -237,6 +237,7 @@ class EvidencePackage:
     coverage_start_at: datetime | None = None
     coverage_end_at: datetime | None = None
     relations: tuple[ReportRelationCandidate, ...] = ()
+    custom_instructions: str | None = None
 
     @property
     def valid_evidence_ids(self) -> frozenset[str]:
@@ -259,6 +260,8 @@ class EvidencePackage:
                 "coverage_start_at": self.coverage_start_at.isoformat() if self.coverage_start_at else None,
                 "coverage_end_at": self.coverage_end_at.isoformat() if self.coverage_end_at else None,
             }
+        if self.custom_instructions:
+            payload["subscriber_focus_instructions"] = self.custom_instructions
         return payload
 
 

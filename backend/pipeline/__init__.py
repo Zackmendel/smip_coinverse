@@ -41,6 +41,13 @@ from backend.pipeline.reporting import (
     run_automated_report_stage,
     run_v2_hierarchical_report_stage,
 )
+from backend.pipeline.research_requests import (
+    SubscriberResearchStageSummary,
+    claim_next_research_request,
+    fail_deactivated_pending_requests,
+    recover_stale_research_leases,
+    run_subscriber_research_stage,
+)
 from backend.pipeline.schedule import (
     DEFAULT_PIPELINE_SCHEDULE,
     JobScheduleRule,
@@ -57,6 +64,11 @@ __all__ = [
     "METRICS_SNAPSHOT_INTERVAL",
     "MetricsStageSummary",
     "PIPELINE_ADVISORY_LOCK_KEY",
+    "SubscriberResearchStageSummary",
+    "claim_next_research_request",
+    "fail_deactivated_pending_requests",
+    "recover_stale_research_leases",
+    "run_subscriber_research_stage",
     "event_matches_rule",
     "is_snapshot_due",
     "match_and_persist_alert_deliveries",

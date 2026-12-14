@@ -168,6 +168,24 @@ def format_report_for_telegram(report: AiReport) -> str:
     return message[: TELEGRAM_MAX_MESSAGE_LENGTH - len(suffix)].rstrip() + suffix
 
 
+def format_subscriber_telegram_preview(report: AiReport) -> tuple[str, bool]:
+    """Render a Telegram HTML preview for a subscriber's private report.
+
+    If the subscriber has saved a `subscriber_social_draft`, renders that HTML-escaped
+    draft within Telegram's 4096-character limit; otherwise falls back to the standard
+    validated report formatter. Returns `(preview_html, uses_custom_draft)`.
+    """
+    content = report.report_json if isinstance(report.report_json, dict) else {}
+    custom_draft = content.get("subscriber_social_draft")
+    if isinstance(custom_draft, str) and custom_draft.strip():
+        escaped = html.escape(custom_draft.strip())
+        if len(escaped) <= TELEGRAM_MAX_MESSAGE_LENGTH:
+            return escaped, True
+        suffix = "\n… [truncated to Telegram 4096-character limit]"
+        return escaped[: TELEGRAM_MAX_MESSAGE_LENGTH - len(suffix)].rstrip() + suffix, True
+    return format_report_for_telegram(report), False
+
+
 class TelegramPublisher:
     """HTTPS client for Telegram Bot API `sendMessage`."""
 

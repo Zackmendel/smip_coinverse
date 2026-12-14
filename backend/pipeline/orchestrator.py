@@ -42,6 +42,12 @@ from backend.pipeline.reporting import (
     run_automated_report_stage,
     run_v2_hierarchical_report_stage,
 )
+from backend.pipeline.research_requests import (
+    DEFAULT_MAX_SUBSCRIBER_REQUESTS_PER_CYCLE,
+    DEFAULT_SUBSCRIBER_LEASE_MINUTES,
+    SubscriberResearchStageSummary,
+    run_subscriber_research_stage,
+)
 from backend.pipeline.schedule import (
     DEFAULT_PIPELINE_SCHEDULE,
     JobScheduleRule,
@@ -78,6 +84,7 @@ class PipelineExecutionResult:
     metrics_summary: MetricsStageSummary | None = None
     reporting_summary: AutomatedReportingSummary | None = None
     v2_reporting_summary: AutomatedReportingSummary | None = None
+    subscriber_research_summary: SubscriberResearchStageSummary | None = None
     recovered_pipeline_runs: int = 0
     recovered_ingestion_runs: int = 0
     error_summary: str | None = None
@@ -226,6 +233,9 @@ async def run_pipeline_once(
     gemini_client: Any = None,
     report_policy: ReportAutomationPolicy | None = None,
     v2_report_policy: V2HierarchicalReportingPolicy | None = None,
+    subscriber_research_fn: Any = run_subscriber_research_stage,
+    subscriber_research_max_per_cycle: int = DEFAULT_MAX_SUBSCRIBER_REQUESTS_PER_CYCLE,
+    subscriber_research_lease_minutes: int = DEFAULT_SUBSCRIBER_LEASE_MINUTES,
     now_fn: Callable[[], datetime] | None = None,
     lock_key: int = PIPELINE_ADVISORY_LOCK_KEY,
 ) -> PipelineExecutionResult:
@@ -270,6 +280,7 @@ async def run_pipeline_once(
         metrics_summary: MetricsStageSummary | None = None
         reporting_summary: AutomatedReportingSummary | None = None
         v2_reporting_summary: AutomatedReportingSummary | None = None
+        subscriber_research_summary: SubscriberResearchStageSummary | None = None
         errors: list[str] = []
 
         try:
@@ -392,6 +403,38 @@ async def run_pipeline_once(
                     if reporting_summary.failures:
                         errors.extend(f"reporting: {e}" for e in reporting_summary.failures)
 
+            # 6.5. V2.6-C3 asynchronous subscriber private research requests (shares global Gemini budget).
+            if subscriber_research_fn is not None:
+                active_policy = (
+                    v2_report_policy
+                    if v2_report_policy is not None
+                    else (report_policy if report_policy is not None else ReportAutomationPolicy())
+                )
+                public_attempts_used = (
+                    (reporting_summary.attempts_made if reporting_summary is not None else 0)
+                    + (v2_reporting_summary.attempts_made if v2_reporting_summary is not None else 0)
+                )
+                remaining_cycle_budget = max(0, active_policy.max_per_cycle - public_attempts_used)
+                try:
+                    subscriber_research_summary = await subscriber_research_fn(
+                        session_factory,
+                        gemini_client=gemini_client,
+                        pipeline_run_id=run_id,
+                        max_requests_per_cycle=subscriber_research_max_per_cycle,
+                        remaining_cycle_gemini_budget=remaining_cycle_budget,
+                        global_daily_gemini_limit=active_policy.max_per_day,
+                        lease_minutes=subscriber_research_lease_minutes,
+                        now_fn=clock,
+                    )
+                    if subscriber_research_summary.errors:
+                        errors.extend(
+                            f"subscriber_research: {e}" for e in subscriber_research_summary.errors
+                        )
+                except Exception as exc:
+                    errors.append(
+                        sanitize_text(f"subscriber_research: {type(exc).__name__}: {exc}")
+                    )
+
             total_reporting_failures = (
                 (len(reporting_summary.failures) if reporting_summary else 0)
                 + (len(v2_reporting_summary.failures) if v2_reporting_summary else 0)
@@ -438,6 +481,26 @@ async def run_pipeline_once(
                         "errors_count": len(alerts_summary.errors),
                     }
                     if alerts_summary is not None
+                    else None
+                ),
+                "v2_6_research": (
+                    {
+                        "deactivated_failed": subscriber_research_summary.deactivated_failed,
+                        "stale_requeued": subscriber_research_summary.stale_requeued,
+                        "stale_exhausted": subscriber_research_summary.stale_exhausted,
+                        "claimed": subscriber_research_summary.claimed,
+                        "completed": subscriber_research_summary.completed,
+                        "deduped_existing_report": subscriber_research_summary.deduped_existing_report,
+                        "deferred_budget": subscriber_research_summary.deferred_budget,
+                        "retried_transient": subscriber_research_summary.retried_transient,
+                        "failed_permanent": subscriber_research_summary.failed_permanent,
+                        "failed_transient_exhausted": subscriber_research_summary.failed_transient_exhausted,
+                        "gemini_calls": subscriber_research_summary.gemini_calls,
+                        "llm_usage": list(subscriber_research_summary.llm_usage),
+                        "skipped_reason": subscriber_research_summary.skipped_reason,
+                        "errors_count": len(subscriber_research_summary.errors),
+                    }
+                    if subscriber_research_summary is not None
                     else None
                 ),
                 "v2_5_metrics": (
@@ -521,6 +584,7 @@ async def run_pipeline_once(
                 metrics_summary=metrics_summary,
                 reporting_summary=reporting_summary,
                 v2_reporting_summary=v2_reporting_summary,
+                subscriber_research_summary=subscriber_research_summary,
                 recovered_pipeline_runs=recovered_pipelines,
                 recovered_ingestion_runs=recovered_ingestions,
                 error_summary=error_summary,

@@ -19,6 +19,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  PrivateReportsReviewPanel,
+  ResearchRequestsPanel,
+} from "@/components/workspace/research-and-review-panels";
+import {
   ApiError,
   acknowledgeWorkspaceAlertDelivery,
   addWorkspaceWatchlistItem,
@@ -30,6 +34,8 @@ import {
   fetchWorkspaceAlertDeliveries,
   fetchWorkspaceAlertRules,
   fetchWorkspaceFeed,
+  fetchWorkspacePrivateReports,
+  fetchWorkspaceResearchRequests,
   fetchWorkspaceWatchlist,
   updateWorkspaceAlertRule,
 } from "@/lib/api";
@@ -40,16 +46,24 @@ import {
 } from "@/lib/format";
 import {
   SUPPORTED_INTELLIGENCE_EVENT_TYPES,
+  type AiReportSummary,
   type AlertDelivery,
   type AlertRule,
   type AssetSummary,
   type IntelligenceEvent,
   type IntelligenceSeverity,
   type PoolSummary,
+  type ResearchRequest,
   type WatchlistItem,
 } from "@/types/api";
 
-type WorkspaceTab = "feed" | "watchlist" | "rules" | "deliveries";
+type WorkspaceTab =
+  | "feed"
+  | "watchlist"
+  | "rules"
+  | "deliveries"
+  | "research"
+  | "reports";
 
 function severityBadgeVariant(
   severity: string
@@ -91,6 +105,14 @@ export function MyIntelligenceWorkspace() {
   const [deliveries, setDeliveries] = React.useState<AlertDelivery[]>([]);
   const [deliveryFilter, setDeliveryFilter] = React.useState<"all" | "unacknowledged">("all");
 
+  // V2.6-C3 Research Requests & Private Reports state
+  const [researchRequests, setResearchRequests] = React.useState<ResearchRequest[]>([]);
+  const [dailyQuota, setDailyQuota] = React.useState(5);
+  const [usedTodayUtc, setUsedTodayUtc] = React.useState(0);
+  const [remainingTodayUtc, setRemainingTodayUtc] = React.useState(5);
+  const [privateReports, setPrivateReports] = React.useState<AiReportSummary[]>([]);
+  const [selectedPrivateReportId, setSelectedPrivateReportId] = React.useState<string | null>(null);
+
   // Lookup catalogs for adding watchlist items and scoped rules
   const [assetsCatalog, setAssetsCatalog] = React.useState<AssetSummary[]>([]);
   const [poolsCatalog, setPoolsCatalog] = React.useState<PoolSummary[]>([]);
@@ -121,23 +143,33 @@ export function MyIntelligenceWorkspace() {
       if (!isAuthenticated) return;
       try {
         const unacknowledgedOnly = deliveryFilter === "unacknowledged";
-        const [wlRes, feedRes, rulesRes, delivRes, assetsRes, poolsRes] =
-          await Promise.all([
-            fetchWorkspaceWatchlist({ limit: 200, signal }),
-            fetchWorkspaceFeed({
-              minSeverity: feedSeverity,
-              limit: 50,
-              signal,
-            }),
-            fetchWorkspaceAlertRules({ limit: 100, signal }),
-            fetchWorkspaceAlertDeliveries({
-              unacknowledgedOnly,
-              limit: 50,
-              signal,
-            }),
-            fetchAssets({ activeOnly: true, limit: 200, signal }),
-            fetchPools({ limit: 200, signal }),
-          ]);
+        const [
+          wlRes,
+          feedRes,
+          rulesRes,
+          delivRes,
+          reqRes,
+          privRepRes,
+          assetsRes,
+          poolsRes,
+        ] = await Promise.all([
+          fetchWorkspaceWatchlist({ limit: 200, signal }),
+          fetchWorkspaceFeed({
+            minSeverity: feedSeverity,
+            limit: 50,
+            signal,
+          }),
+          fetchWorkspaceAlertRules({ limit: 100, signal }),
+          fetchWorkspaceAlertDeliveries({
+            unacknowledgedOnly,
+            limit: 50,
+            signal,
+          }),
+          fetchWorkspaceResearchRequests({ limit: 50, signal }),
+          fetchWorkspacePrivateReports({ limit: 50, signal }),
+          fetchAssets({ activeOnly: true, limit: 200, signal }),
+          fetchPools({ limit: 200, signal }),
+        ]);
 
         setWatchlist(wlRes.items);
         setFeedEvents(feedRes.items);
@@ -145,6 +177,11 @@ export function MyIntelligenceWorkspace() {
         setWatchedTargetsCount(feedRes.watched_targets_count);
         setRules(rulesRes.items);
         setDeliveries(delivRes.items);
+        setResearchRequests(reqRes.items);
+        setDailyQuota(reqRes.daily_quota);
+        setUsedTodayUtc(reqRes.used_today_utc);
+        setRemainingTodayUtc(reqRes.remaining_today_utc);
+        setPrivateReports(privRepRes.items);
         setAssetsCatalog(assetsRes.items);
         setPoolsCatalog(poolsRes.items);
         setDataError(null);
@@ -601,6 +638,16 @@ export function MyIntelligenceWorkspace() {
               id: "deliveries",
               label: "Alert Deliveries",
               count: deliveries.length,
+            },
+            {
+              id: "research",
+              label: "Research Requests",
+              count: researchRequests.length,
+            },
+            {
+              id: "reports",
+              label: "Private Reports",
+              count: privateReports.length,
             },
           ] as const
         ).map((tab) => (
@@ -1295,6 +1342,37 @@ export function MyIntelligenceWorkspace() {
             </div>
           )}
         </section>
+      )}
+
+      {/* TAB 5: PRIVATE RESEARCH REQUESTS */}
+      {activeTab === "research" && (
+        <ResearchRequestsPanel
+          requests={researchRequests}
+          dailyQuota={dailyQuota}
+          usedTodayUtc={usedTodayUtc}
+          remainingTodayUtc={remainingTodayUtc}
+          assetsCatalog={assetsCatalog}
+          poolsCatalog={poolsCatalog}
+          onSubmitted={async () => {
+            await loadWorkspaceData();
+          }}
+          onOpenPrivateReport={(reportId) => {
+            setSelectedPrivateReportId(reportId);
+            setActiveTab("reports");
+          }}
+        />
+      )}
+
+      {/* TAB 6: PRIVATE REPORTS & SUBSCRIBER REVIEW DESK */}
+      {activeTab === "reports" && (
+        <PrivateReportsReviewPanel
+          reports={privateReports}
+          selectedReportId={selectedPrivateReportId}
+          onSelectReportId={(id) => setSelectedPrivateReportId(id)}
+          onRefreshReports={async () => {
+            await loadWorkspaceData();
+          }}
+        />
       )}
     </div>
   );

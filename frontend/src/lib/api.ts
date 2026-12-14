@@ -40,6 +40,13 @@ import type {
   ReportStatus,
   ReportType,
   ReportVisibility,
+  ResearchRequestListResponse,
+  ResearchRequestReportType,
+  ResearchRequestScopeType,
+  ResearchRequestStatus,
+  ResearchRequestSubmitResponse,
+  SubscriberTelegramPreview,
+  SubscriberTelegramStatus,
   TelegramDestination,
   TelegramStatusResponse,
   TokenMarketSnapshot,
@@ -689,4 +696,155 @@ export async function acknowledgeWorkspaceAlertDelivery(
       method: "POST",
     }
   );
+}
+
+// --- V2.6-C3 Private Research Requests & Subscriber Review Desk Endpoints ---
+
+export async function fetchWorkspaceResearchRequests(
+  options: {
+    status?: ResearchRequestStatus | "";
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<ResearchRequestListResponse> {
+  const qs = buildQuery({
+    status: options.status || undefined,
+    limit: options.limit ?? 50,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<ResearchRequestListResponse>(
+    `/api/v1/workspace/research-requests${qs}`,
+    options.signal
+  );
+}
+
+export async function submitWorkspaceResearchRequest(payload: {
+  clientIdempotencyKey: string;
+  reportType: ResearchRequestReportType;
+  scopeType: ResearchRequestScopeType;
+  assetId?: string | null;
+  poolId?: string | null;
+  customInstructions?: string | null;
+}): Promise<ResearchRequestSubmitResponse> {
+  return requestJson<ResearchRequestSubmitResponse>("/api/v1/workspace/research-requests", {
+    method: "POST",
+    body: {
+      client_idempotency_key: payload.clientIdempotencyKey,
+      report_type: payload.reportType,
+      scope_type: payload.scopeType,
+      asset_id: payload.assetId || null,
+      pool_id: payload.poolId || null,
+      custom_instructions:
+        payload.customInstructions && payload.customInstructions.trim().length > 0
+          ? payload.customInstructions.trim()
+          : null,
+    },
+  });
+}
+
+export async function fetchWorkspacePrivateReports(
+  options: {
+    status?: ReportStatus | "";
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<PaginatedResponse<AiReportSummary>> {
+  const qs = buildQuery({
+    status: options.status || undefined,
+    limit: options.limit ?? 50,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<AiReportSummary>>(
+    `/api/v1/workspace/reports${qs}`,
+    options.signal
+  );
+}
+
+export async function fetchWorkspacePrivateReportDetail(
+  reportId: string,
+  signal?: AbortSignal
+): Promise<AiReportDetail> {
+  return requestJson<AiReportDetail>(
+    `/api/v1/workspace/reports/${encodeURIComponent(reportId)}`,
+    signal
+  );
+}
+
+export async function updateWorkspacePrivateReportSocialDraft(
+  reportId: string,
+  socialDraftText: string | null
+): Promise<AiReportDetail> {
+  return requestJson<AiReportDetail>(
+    `/api/v1/workspace/reports/${encodeURIComponent(reportId)}/social-draft`,
+    {
+      method: "PATCH",
+      body: { social_draft_text: socialDraftText },
+    }
+  );
+}
+
+export async function fetchWorkspacePrivateReportTelegramPreview(
+  reportId: string,
+  signal?: AbortSignal
+): Promise<SubscriberTelegramPreview> {
+  return requestJson<SubscriberTelegramPreview>(
+    `/api/v1/workspace/reports/${encodeURIComponent(reportId)}/telegram-preview`,
+    signal
+  );
+}
+
+export async function submitWorkspacePrivateReportForReview(
+  reportId: string
+): Promise<ReportReviewActionResponse> {
+  return requestJson<ReportReviewActionResponse>(
+    `/api/v1/workspace/reports/${encodeURIComponent(reportId)}/submit-for-review`,
+    { method: "POST" }
+  );
+}
+
+export async function approveWorkspacePrivateReport(
+  reportId: string,
+  notes?: string
+): Promise<ReportReviewActionResponse> {
+  return requestJson<ReportReviewActionResponse>(
+    `/api/v1/workspace/reports/${encodeURIComponent(reportId)}/approve`,
+    {
+      method: "POST",
+      body: { notes: notes?.trim() ? notes.trim() : null },
+    }
+  );
+}
+
+export async function requestChangesWorkspacePrivateReport(
+  reportId: string,
+  notes: string
+): Promise<ReportReviewActionResponse> {
+  return requestJson<ReportReviewActionResponse>(
+    `/api/v1/workspace/reports/${encodeURIComponent(reportId)}/request-changes`,
+    {
+      method: "POST",
+      body: { notes: notes.trim() },
+    }
+  );
+}
+
+export async function rejectWorkspacePrivateReport(
+  reportId: string,
+  notes: string
+): Promise<ReportReviewActionResponse> {
+  return requestJson<ReportReviewActionResponse>(
+    `/api/v1/workspace/reports/${encodeURIComponent(reportId)}/reject`,
+    {
+      method: "POST",
+      body: { notes: notes.trim() },
+    }
+  );
+}
+
+export async function fetchWorkspaceTelegramStatus(
+  signal?: AbortSignal
+): Promise<SubscriberTelegramStatus> {
+  return requestJson<SubscriberTelegramStatus>("/api/v1/workspace/telegram/status", signal);
 }

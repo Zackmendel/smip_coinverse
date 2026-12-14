@@ -9,7 +9,7 @@ Strictly separates two workflows:
   `publication_status='unpublished'` for human review and controlled distribution.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 import uuid
@@ -151,6 +151,8 @@ async def generate_and_persist_report(
     event_id: uuid.UUID | None = None,
     persist_withheld_on_validation_failure: bool = False,
     slug_subject: str | None = None,
+    owner_user_id: uuid.UUID | None = None,
+    custom_instructions: str | None = None,
 ) -> PersistedReportResult:
     """Select evidence, generate & validate report via Gemini, and persist with immutable evidence.
 
@@ -164,6 +166,9 @@ async def generate_and_persist_report(
       `validation_status='failed'`) if validation fails when `persist_withheld_on_validation_failure=True`.
     - Never invokes Telegram publishing or human `report_approvals`.
     """
+    if visibility == "private" and owner_user_id is None:
+        raise ValueError("Private reports must specify owner_user_id.")
+
     if preselected_package is not None:
         package = preselected_package
     else:
@@ -190,6 +195,8 @@ async def generate_and_persist_report(
                 )
 
     effective_report_type: ReportType = package.report_type if report_type == "legacy_v1" else report_type
+    if custom_instructions and custom_instructions.strip():
+        package = replace(package, custom_instructions=custom_instructions.strip())
     effective_cov_start = coverage_start_at or package.coverage_start_at
     effective_cov_end = coverage_end_at or package.coverage_end_at
 
@@ -227,6 +234,8 @@ async def generate_and_persist_report(
         report_payload["coverage_end_at"] = effective_cov_end.isoformat()
     if usage_metadata is not None:
         report_payload["llm_usage"] = usage_metadata.to_dict()
+    if package.custom_instructions:
+        report_payload["custom_instructions"] = package.custom_instructions
     existing_lims = list(report_payload.get("limitations", []))
     for gap in package.data_gaps:
         if gap not in existing_lims:
@@ -275,6 +284,7 @@ async def generate_and_persist_report(
             scope_type=package.scope,
             asset_id=package.asset_id,
             pool_id=package.pool_id,
+            owner_user_id=owner_user_id,
             status="draft",  # V1 review status stays draft; public workflow uses publication_status
             report_type=effective_report_type,
             visibility=visibility,
