@@ -62,13 +62,13 @@ function BroadsheetColumnHeader({
 }) {
   const statusMeta = getSectionStatusBadge(envelope.section_status);
   return (
-    <div className="space-y-1 border-b-2 border-[#141413] pb-2">
+    <div className="space-y-1 border-b-2 border-[var(--editorial-ink)] pb-2">
       <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
-        <span className="font-semibold uppercase tracking-[0.16em] text-[#A62B20]">{kicker}</span>
+        <span className="font-semibold uppercase tracking-[0.16em] text-[var(--editorial-crimson)]">{kicker}</span>
         {actionHref && actionLabel && (
           <Link
             href={actionHref}
-            className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-[#141413] underline-offset-4 hover:text-[#A62B20] hover:underline"
+            className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-[var(--editorial-ink)] underline-offset-4 hover:text-[var(--editorial-crimson)] hover:underline"
           >
             {actionLabel}
             <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -77,7 +77,7 @@ function BroadsheetColumnHeader({
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-display text-xl font-bold tracking-tight text-[#141413]">{title}</h2>
+          <h2 className="font-display text-xl font-bold tracking-tight text-[var(--editorial-ink)]">{title}</h2>
           {envelope.section_status !== "available" && (
             <Badge variant={statusMeta.variant} className="text-[10px]">
               {statusMeta.label}
@@ -85,7 +85,7 @@ function BroadsheetColumnHeader({
           )}
         </div>
         {envelope.as_of && (
-          <span className="font-mono text-[10px] text-[#4A4740]">
+          <span className="font-mono text-[10px] text-[var(--editorial-muted)]">
             {formatUtcTimestamp(envelope.as_of)}
           </span>
         )}
@@ -102,7 +102,7 @@ function EditorialNotice({ envelope }: { envelope: EditorialSectionEnvelope<unkn
       className={
         isStale
           ? "flex items-start gap-2 border-l-2 border-amber-800 bg-amber-50/90 px-3 py-2 text-xs text-amber-950"
-          : "border-l-2 border-[#C9C1B0] bg-[#EAE3D2]/50 px-3 py-2 text-xs leading-relaxed text-[#4A4740]"
+          : "border-l-2 border-[var(--editorial-rule)] bg-[var(--editorial-paper-dark)]/50 px-3 py-2 text-xs leading-relaxed text-[var(--editorial-muted)]"
       }
     >
       {isStale && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
@@ -114,7 +114,7 @@ function EditorialNotice({ envelope }: { envelope: EditorialSectionEnvelope<unkn
 function HomepageSkeleton() {
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-3 border-b-2 border-[#141413] pb-4 md:grid-cols-12">
+      <div className="grid grid-cols-1 gap-3 border-b-2 border-[var(--editorial-ink)] pb-4 md:grid-cols-12">
         <Skeleton className="h-20 md:col-span-3" />
         <Skeleton className="h-20 md:col-span-6" />
         <Skeleton className="h-20 md:col-span-3" />
@@ -237,15 +237,15 @@ export function EditorialHomepage() {
       {/* B + C (Main Broadsheet 8 cols) & D (Editorial Side Rail 4 cols) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left + Center 8 Columns */}
-        <div className="space-y-6 lg:col-span-8 lg:border-r lg:border-[#C9C1B0] lg:pr-6">
+        <div className="min-w-0 space-y-6 lg:col-span-8 lg:border-r lg:border-[var(--editorial-rule)] lg:pr-6">
           {/* B. Dominant Lead Edition */}
-          <article id="lead-edition" className="scroll-mt-20 border-b-2 border-[#141413] pb-6">
+          <article id="lead-edition" className="scroll-mt-20 border-b-2 border-[var(--editorial-ink)] pb-6">
             {leadReport ? (
               <div className="space-y-4">
                 {/* Top Kicker & Dateline */}
-                <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#4A4740]">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[var(--editorial-muted)]">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold uppercase text-[#A62B20]">
+                    <span className="font-semibold uppercase text-[var(--editorial-crimson)]">
                       {selectionMode === "primary"
                         ? isLeadStale
                           ? "Older Primary Dispatch"
@@ -274,13 +274,13 @@ export function EditorialHomepage() {
 
                 {/* Giant Playfair Display Broadsheet Headline */}
                 <Link href={getReportHref(leadReport)} className="group block">
-                  <h2 className="font-display text-3xl font-black leading-[1.08] tracking-tight text-[#141413] group-hover:text-[#A62B20] sm:text-4xl lg:text-[42px]">
+                  <h2 className="break-words font-display text-3xl font-black leading-[1.08] tracking-tight text-[var(--editorial-ink)] group-hover:text-[var(--editorial-crimson)] sm:text-4xl lg:text-[42px]">
                     {leadReport.title}
                   </h2>
                 </Link>
 
                 {/* Byline & Reporting Window Strip */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[#C9C1B0] py-1.5 font-mono text-[11px] text-[#4A4740]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--editorial-rule)] py-1.5 font-mono text-[11px] text-[var(--editorial-muted)]">
                   <span>
                     BY SMIP RESEARCH DESK · VALIDATED POSTGRESQL EVIDENCE
                     {leadReport.confidence
@@ -297,7 +297,7 @@ export function EditorialHomepage() {
 
                 {/* Fallback Notice when Primary Edition is Absent */}
                 {selectionMode === "secondary_fallback" && leadPayload?.primary_unavailable_note && (
-                  <div className="border-l-2 border-[#141413] bg-[#EAE3D2]/60 px-3.5 py-2.5 text-xs leading-relaxed text-[#141413]">
+                  <div className="border-l-2 border-[var(--editorial-ink)] bg-[var(--editorial-paper-dark)]/60 px-3.5 py-2.5 text-xs leading-relaxed text-[var(--editorial-ink)]">
                     {leadPayload.primary_unavailable_note}
                   </div>
                 )}
@@ -333,22 +333,22 @@ export function EditorialHomepage() {
                       : "space-y-4"
                   }
                 >
-                  <p className="drop-cap font-serif text-[16px] leading-relaxed text-[#141413]">
+                  <p className="drop-cap font-serif text-[16px] leading-relaxed text-[var(--editorial-ink)]">
                     {leadReport.executive_summary ||
                       "Validated research synthesis available in the full report reader."}
                   </p>
 
                   <div className="flex flex-col justify-between space-y-4">
                     {leadReport.key_highlights && leadReport.key_highlights.length > 0 && (
-                      <div className="space-y-2 border-t border-[#C9C1B0] pt-3 md:border-t-0 md:pt-0">
-                        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#4A4740]">
+                      <div className="space-y-2 border-t border-[var(--editorial-rule)] pt-3 md:border-t-0 md:pt-0">
+                        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--editorial-muted)]">
                           Key Measured Observations
                         </h3>
-                        <ul className="space-y-2 font-serif text-[14px] leading-relaxed text-[#141413]/90">
+                        <ul className="space-y-2 font-serif text-[14px] leading-relaxed text-[var(--editorial-ink)]/90">
                           {leadReport.key_highlights.map((highlight, idx) => (
                             <li key={idx} className="flex items-start gap-2">
                               <span
-                                className="mt-2 h-1.5 w-1.5 shrink-0 bg-[#A62B20]"
+                                className="mt-2 h-1.5 w-1.5 shrink-0 bg-[var(--editorial-crimson)]"
                                 aria-hidden="true"
                               />
                               <span>{highlight}</span>
@@ -361,13 +361,13 @@ export function EditorialHomepage() {
                     <div className="flex flex-wrap items-center gap-2 pt-1 font-mono text-[11px]">
                       <Link
                         href={getReportHref(leadReport)}
-                        className="inline-flex items-center gap-1.5 bg-[#141413] px-3.5 py-2 font-semibold uppercase text-[#F4F0E6] transition-colors hover:bg-[#A62B20]"
+                        className="inline-flex items-center gap-1.5 bg-[var(--editorial-ink)] px-3.5 py-2 font-semibold uppercase text-[var(--editorial-paper)] transition-colors hover:bg-[var(--editorial-crimson)]"
                       >
                         Read Full Dispatch →
                       </Link>
                       <Link
                         href="/reports"
-                        className="border border-[#141413] bg-[#F4F0E6] px-3 py-2 font-semibold uppercase text-[#141413] transition-colors hover:bg-[#EAE3D2]"
+                        className="border border-[var(--editorial-ink)] bg-[var(--editorial-paper)] px-3 py-2 font-semibold uppercase text-[var(--editorial-ink)] transition-colors hover:bg-[var(--editorial-paper-dark)]"
                       >
                         Reports Archive
                       </Link>
@@ -377,8 +377,8 @@ export function EditorialHomepage() {
 
                 {/* Synthesised Supporting Reports */}
                 {leadReport.related_reports.length > 0 && (
-                  <div className="space-y-2 border-t border-[#C9C1B0] pt-3">
-                    <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#4A4740]">
+                  <div className="space-y-2 border-t border-[var(--editorial-rule)] pt-3">
+                    <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--editorial-muted)]">
                       Synthesised Supporting Briefs
                     </h3>
                     <div className="flex flex-wrap gap-2">
@@ -387,7 +387,7 @@ export function EditorialHomepage() {
                           <Link
                             key={`${rel.slug}-${idx}`}
                             href={`/reports/${encodeURIComponent(rel.slug)}`}
-                            className="inline-flex items-center gap-1.5 border border-[#141413] bg-[#EAE3D2]/45 px-2.5 py-1 font-mono text-[11px] text-[#141413] transition-colors hover:bg-[#141413] hover:text-[#F4F0E6]"
+                            className="inline-flex items-center gap-1.5 border border-[var(--editorial-ink)] bg-[var(--editorial-paper-dark)]/45 px-2.5 py-1 font-mono text-[11px] text-[var(--editorial-ink)] transition-colors hover:bg-[var(--editorial-ink)] hover:text-[var(--editorial-paper)]"
                           >
                             <span className="uppercase opacity-75">
                               {getReportTypeMeta(rel.report_type ?? undefined).label}
@@ -404,8 +404,8 @@ export function EditorialHomepage() {
 
                 {/* Scope & Limitations Footer Line */}
                 {leadReport.limitations.length > 0 && (
-                  <div className="border-t border-[#C9C1B0] pt-2.5 font-mono text-[11px] leading-relaxed text-[#4A4740]">
-                    <span className="font-semibold uppercase text-[#141413]">
+                  <div className="border-t border-[var(--editorial-rule)] pt-2.5 font-mono text-[11px] leading-relaxed text-[var(--editorial-muted)]">
+                    <span className="font-semibold uppercase text-[var(--editorial-ink)]">
                       Scope &amp; Limitations:{" "}
                     </span>
                     {leadReport.limitations[0]}
@@ -413,18 +413,18 @@ export function EditorialHomepage() {
                 )}
               </div>
             ) : (
-              <div className="space-y-4 border border-[#141413] bg-[#EAE3D2]/45 p-5">
-                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#A62B20]">
+              <div className="space-y-4 border border-[var(--editorial-ink)] bg-[var(--editorial-paper-dark)]/45 p-5">
+                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--editorial-crimson)]">
                   Primary Editions
                 </p>
-                <h2 className="font-display text-2xl font-bold text-[#141413]">
+                <h2 className="font-display text-2xl font-bold text-[var(--editorial-ink)]">
                   No Validated Edition Published Yet
                 </h2>
                 <EditorialNotice envelope={leadEnvelope} />
                 <div>
                   <Link
                     href="/reports"
-                    className="inline-flex items-center gap-1.5 border border-[#141413] bg-[#141413] px-3.5 py-2 font-mono text-[11px] font-semibold uppercase text-[#F4F0E6] hover:bg-[#A62B20]"
+                    className="inline-flex items-center gap-1.5 border border-[var(--editorial-ink)] bg-[var(--editorial-ink)] px-3.5 py-2 font-mono text-[11px] font-semibold uppercase text-[var(--editorial-paper)] hover:bg-[var(--editorial-crimson)]"
                   >
                     Browse Reports Archive →
                   </Link>
@@ -437,30 +437,30 @@ export function EditorialHomepage() {
           <section id="supporting-research" className="scroll-mt-20 space-y-5">
             {/* Previous Primary Edition Highlight (only rendered when available) */}
             {previousReport && previousTypeMeta && (
-              <div className="space-y-2 border-b border-[#C9C1B0] pb-5">
+              <div className="space-y-2 border-b border-[var(--editorial-rule)] pb-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
-                  <span className="font-semibold uppercase text-[#A62B20]">
+                  <span className="font-semibold uppercase text-[var(--editorial-crimson)]">
                     Previous Primary Edition · {previousTypeMeta.label}
                   </span>
                   {previousReport.published_at && (
-                    <span className="text-[#4A4740]">
+                    <span className="text-[var(--editorial-muted)]">
                       Published {formatUtcTimestamp(previousReport.published_at)}
                     </span>
                   )}
                 </div>
 
                 <Link href={getReportHref(previousReport)} className="group block space-y-1">
-                  <h3 className="font-display text-2xl font-bold leading-tight text-[#141413] group-hover:text-[#A62B20]">
+                  <h3 className="font-display text-2xl font-bold leading-tight text-[var(--editorial-ink)] group-hover:text-[var(--editorial-crimson)]">
                     {previousReport.title}
                   </h3>
                   {previousReport.coverage_start_at && previousReport.coverage_end_at && (
-                    <p className="font-mono text-[10px] text-[#4A4740]">
+                    <p className="font-mono text-[10px] text-[var(--editorial-muted)]">
                       WINDOW: {formatUtcTimestamp(previousReport.coverage_start_at)} →{" "}
                       {formatUtcTimestamp(previousReport.coverage_end_at)}
                     </p>
                   )}
                   {previousReport.executive_summary && (
-                    <p className="line-clamp-2 font-serif text-[15px] leading-relaxed text-[#141413]/90">
+                    <p className="line-clamp-2 font-serif text-[15px] leading-relaxed text-[var(--editorial-ink)]/90">
                       {previousReport.executive_summary}
                     </p>
                   )}
@@ -468,7 +468,7 @@ export function EditorialHomepage() {
 
                 <Link
                   href={getReportHref(previousReport)}
-                  className="inline-block font-mono text-[11px] font-semibold uppercase underline underline-offset-4 hover:text-[#A62B20]"
+                  className="inline-block font-mono text-[11px] font-semibold uppercase underline underline-offset-4 hover:text-[var(--editorial-crimson)]"
                 >
                   Open Previous {previousTypeMeta.label} →
                 </Link>
@@ -477,12 +477,12 @@ export function EditorialHomepage() {
 
             {/* Supporting Secondary Research Briefs */}
             <div className="space-y-4">
-              <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-widest text-[#4A4740]">
+              <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-widest text-[var(--editorial-muted)]">
                 <span>{"{ SUPPORTING RESEARCH BRIEFS }"}</span>
-                <span className="flex-1 border-b border-[#C9C1B0]" />
+                <span className="flex-1 border-b border-[var(--editorial-rule)]" />
                 <Link
                   href="/reports"
-                  className="text-[#141413] underline-offset-4 hover:text-[#A62B20] hover:underline"
+                  className="text-[var(--editorial-ink)] underline-offset-4 hover:text-[var(--editorial-crimson)] hover:underline"
                 >
                   All Reports →
                 </Link>
@@ -499,38 +499,38 @@ export function EditorialHomepage() {
                     return (
                       <article
                         key={item.id}
-                        className={`flex flex-col justify-between border-b border-[#C9C1B0] pb-4 ${
-                          idx % 2 === 0 ? "md:border-r md:border-[#C9C1B0] md:pr-5" : ""
+                        className={`flex flex-col justify-between border-b border-[var(--editorial-rule)] pb-4 ${
+                          idx % 2 === 0 ? "md:border-r md:border-[var(--editorial-rule)] md:pr-5" : ""
                         }`}
                       >
                         <div>
                           <div className="mb-1 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px]">
-                            <span className="font-semibold uppercase text-[#A62B20]">
+                            <span className="font-semibold uppercase text-[var(--editorial-crimson)]">
                               {typeMeta.label}
                             </span>
-                            <span className="text-[10px] text-[#4A4740]">
+                            <span className="text-[10px] text-[var(--editorial-muted)]">
                               {formatUtcTimestamp(item.published_at ?? item.generated_at)}
                             </span>
                           </div>
                           <Link href={getReportHref(item)} className="group block">
-                            <h3 className="mb-2 font-display text-xl font-bold leading-tight text-[#141413] group-hover:text-[#A62B20]">
+                            <h3 className="mb-2 font-display text-xl font-bold leading-tight text-[var(--editorial-ink)] group-hover:text-[var(--editorial-crimson)]">
                               {item.title}
                             </h3>
                           </Link>
                           {item.executive_summary && (
-                            <p className="mb-3 line-clamp-3 font-serif text-[14px] leading-relaxed text-[#141413]/90">
+                            <p className="mb-3 line-clamp-3 font-serif text-[14px] leading-relaxed text-[var(--editorial-ink)]/90">
                               {item.executive_summary}
                             </p>
                           )}
                         </div>
-                        <div className="flex items-center justify-between border-t border-[#C9C1B0]/70 pt-2 font-mono text-[11px]">
+                        <div className="flex items-center justify-between border-t border-[var(--editorial-rule)]/70 pt-2 font-mono text-[11px]">
                           <Link
                             href={getReportHref(item)}
-                            className="font-semibold uppercase underline underline-offset-4 hover:text-[#A62B20]"
+                            className="font-semibold uppercase underline underline-offset-4 hover:text-[var(--editorial-crimson)]"
                           >
                             Open Brief →
                           </Link>
-                          <span className="text-[10px] uppercase text-[#4A4740]">
+                          <span className="text-[10px] uppercase text-[var(--editorial-muted)]">
                             {item.scope_type}
                           </span>
                         </div>
@@ -548,8 +548,8 @@ export function EditorialHomepage() {
         {/* D. Right 4 Columns: Market Ledger Box, Live V2.5 Telemetry & Charter */}
         <aside aria-label="Editorial side rail" className="space-y-6 lg:col-span-4">
           {/* Compact Market Ledger Box (inverted solid-ink header matching reference) */}
-          <section className="border-2 border-[#141413] bg-[#F4F0E6]">
-            <div className="flex items-center justify-between bg-[#141413] px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#F4F0E6]">
+          <section className="border-2 border-[var(--editorial-ink)] bg-[var(--editorial-paper)]">
+            <div className="flex items-center justify-between bg-[var(--editorial-ink)] px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--editorial-paper)]">
               <span>Market Ledger · Movers</span>
               <span>
                 {movers.section_status === "stale" ? "STALE" : "COINGECKO"}
@@ -567,41 +567,41 @@ export function EditorialHomepage() {
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse font-mono text-[11px] tabular-nums">
                     <thead>
-                      <tr className="border-b-2 border-[#141413] text-left text-[#4A4740]">
+                      <tr className="border-b-2 border-[var(--editorial-ink)] text-left text-[var(--editorial-muted)]">
                         <th className="py-1.5">TOKEN</th>
                         <th className="py-1.5 text-right">PRICE</th>
                         <th className="py-1.5 text-right">24H</th>
                         <th className="py-1.5 text-right">VOL 24H</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#C9C1B0]">
+                    <tbody className="divide-y divide-[var(--editorial-rule)]">
                       {movers.data.items.map((m) => {
                         const pct = formatPercentChange(m.price_change_24h_pct);
                         return (
-                          <tr key={m.asset_id} className="hover:bg-[#EAE3D2]/50">
-                            <td className="py-1.5 pr-2 font-semibold text-[#141413]">
+                          <tr key={m.asset_id} className="hover:bg-[var(--editorial-paper-dark)]/50">
+                            <td className="py-1.5 pr-2 font-semibold text-[var(--editorial-ink)]">
                               <Link
                                 href={`/markets/${encodeURIComponent(m.mint_address)}`}
-                                className="hover:text-[#A62B20] hover:underline"
+                                className="hover:text-[var(--editorial-crimson)] hover:underline"
                               >
                                 {m.symbol ?? "UNKNOWN"}
                               </Link>
                             </td>
-                            <td className="py-1.5 text-right text-[#141413]">
+                            <td className="py-1.5 text-right text-[var(--editorial-ink)]">
                               {formatUsdPrice(m.aggregated_price_usd)}
                             </td>
                             <td
                               className={`py-1.5 text-right font-semibold ${
                                 pct.direction === "up"
-                                  ? "text-[#185A3B]"
+                                  ? "text-[var(--editorial-forest)]"
                                   : pct.direction === "down"
-                                    ? "text-[#A62B20]"
-                                    : "text-[#4A4740]"
+                                    ? "text-[var(--editorial-crimson)]"
+                                    : "text-[var(--editorial-muted)]"
                               }`}
                             >
                               {pct.text}
                             </td>
-                            <td className="py-1.5 text-right text-[#4A4740]">
+                            <td className="py-1.5 text-right text-[var(--editorial-muted)]">
                               {formatUsdCompact(m.aggregated_volume_24h_usd)}
                             </td>
                           </tr>
@@ -618,7 +618,7 @@ export function EditorialHomepage() {
                     ? `/reports/${encodeURIComponent(movers.data.latest_report_slug)}`
                     : "/markets"
                 }
-                className="mt-3 block w-full border border-[#141413] bg-[#EAE3D2]/70 py-2 text-center font-mono text-[11px] font-semibold uppercase text-[#141413] transition-colors hover:bg-[#141413] hover:text-[#F4F0E6]"
+                className="mt-3 block w-full border border-[var(--editorial-ink)] bg-[var(--editorial-paper-dark)]/70 py-2 text-center font-mono text-[11px] font-semibold uppercase text-[var(--editorial-ink)] transition-colors hover:bg-[var(--editorial-ink)] hover:text-[var(--editorial-paper)]"
               >
                 {movers.data?.latest_report_slug
                   ? "Read Market Movers Brief →"
@@ -634,22 +634,22 @@ export function EditorialHomepage() {
           </div>
 
           {/* Editorial Verification Charter Box */}
-          <section className="border border-[#141413] bg-[#F4F0E6] p-3.5 font-mono text-[11px] leading-relaxed">
-            <div className="mb-2 border-b border-[#C9C1B0] pb-1.5 font-semibold uppercase text-[#141413]">
+          <section className="border border-[var(--editorial-ink)] bg-[var(--editorial-paper)] p-3.5 font-mono text-[11px] leading-relaxed">
+            <div className="mb-2 border-b border-[var(--editorial-rule)] pb-1.5 font-semibold uppercase text-[var(--editorial-ink)]">
               Editorial Standard · No Predictions
             </div>
-            <p className="text-[#4A4740]">
+            <p className="text-[var(--editorial-muted)]">
               Every headline and metric in The SMIP Dispatch is validated deterministically against
               persisted PostgreSQL observations and exact Decimal evidence records. Unverified
               drafts are withheld — never price targets or promotional hype.
             </p>
             <div className="mt-2.5 flex flex-wrap gap-3 pt-1 uppercase">
-              <Link href="/markets" className="font-semibold text-[#141413] underline hover:text-[#A62B20]">
+              <Link href="/markets" className="font-semibold text-[var(--editorial-ink)] underline hover:text-[var(--editorial-crimson)]">
                 Markets →
               </Link>
               <Link
                 href="/intelligence"
-                className="font-semibold text-[#141413] underline hover:text-[#A62B20]"
+                className="font-semibold text-[var(--editorial-ink)] underline hover:text-[var(--editorial-crimson)]"
               >
                 Intelligence →
               </Link>
@@ -663,7 +663,7 @@ export function EditorialHomepage() {
         <div className="broadsheet-double-rule" aria-hidden="true" />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           {/* Column 1: Unusual Volume */}
-          <div className="space-y-3 lg:border-r lg:border-[#C9C1B0] lg:pr-5">
+          <div className="space-y-3 lg:border-r lg:border-[var(--editorial-rule)] lg:pr-5">
             <BroadsheetColumnHeader
               kicker="DEX Surveillance"
               title="Unusual Volume"
@@ -677,7 +677,7 @@ export function EditorialHomepage() {
             />
             {volSection.section_status !== "available" && <EditorialNotice envelope={volSection} />}
             {volSection.data && volSection.data.events.length > 0 && (
-              <ul className="divide-y divide-[#C9C1B0]">
+              <ul className="divide-y divide-[var(--editorial-rule)]">
                 {volSection.data.events.map((ev) => (
                   <li key={ev.id} className="py-2.5 first:pt-0 last:pb-0">
                     <Link
@@ -685,18 +685,18 @@ export function EditorialHomepage() {
                       className="group block space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
-                        <span className="font-semibold uppercase text-[#A62B20]">
+                        <span className="font-semibold uppercase text-[var(--editorial-crimson)]">
                           {ev.event_type.replace(/_/g, " ")}
                         </span>
-                        <span className="text-[#4A4740]">
+                        <span className="text-[var(--editorial-muted)]">
                           {formatUtcTimestamp(ev.detected_at)}
                         </span>
                       </div>
-                      <p className="font-serif text-[15px] font-medium leading-snug text-[#141413] group-hover:text-[#A62B20]">
+                      <p className="font-serif text-[15px] font-medium leading-snug text-[var(--editorial-ink)] group-hover:text-[var(--editorial-crimson)]">
                         {ev.title}
                       </p>
                       {ev.summary && (
-                        <p className="line-clamp-2 font-serif text-xs text-[#4A4740]">
+                        <p className="line-clamp-2 font-serif text-xs text-[var(--editorial-muted)]">
                           {ev.summary}
                         </p>
                       )}
@@ -708,7 +708,7 @@ export function EditorialHomepage() {
           </div>
 
           {/* Column 2: Liquidity Watch */}
-          <div className="space-y-3 lg:border-r lg:border-[#C9C1B0] lg:pr-5">
+          <div className="space-y-3 lg:border-r lg:border-[var(--editorial-rule)] lg:pr-5">
             <BroadsheetColumnHeader
               kicker="Pool Depth"
               title="Liquidity Watch"
@@ -722,7 +722,7 @@ export function EditorialHomepage() {
             />
             {liqSection.section_status !== "available" && <EditorialNotice envelope={liqSection} />}
             {liqSection.data && liqSection.data.events.length > 0 && (
-              <ul className="divide-y divide-[#C9C1B0]">
+              <ul className="divide-y divide-[var(--editorial-rule)]">
                 {liqSection.data.events.map((ev) => (
                   <li key={ev.id} className="py-2.5 first:pt-0 last:pb-0">
                     <Link
@@ -730,18 +730,18 @@ export function EditorialHomepage() {
                       className="group block space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
-                        <span className="font-semibold uppercase text-[#A62B20]">
+                        <span className="font-semibold uppercase text-[var(--editorial-crimson)]">
                           {ev.event_type.replace(/_/g, " ")}
                         </span>
-                        <span className="text-[#4A4740]">
+                        <span className="text-[var(--editorial-muted)]">
                           {formatUtcTimestamp(ev.detected_at)}
                         </span>
                       </div>
-                      <p className="font-serif text-[15px] font-medium leading-snug text-[#141413] group-hover:text-[#A62B20]">
+                      <p className="font-serif text-[15px] font-medium leading-snug text-[var(--editorial-ink)] group-hover:text-[var(--editorial-crimson)]">
                         {ev.title}
                       </p>
                       {ev.summary && (
-                        <p className="line-clamp-2 font-serif text-xs text-[#4A4740]">
+                        <p className="line-clamp-2 font-serif text-xs text-[var(--editorial-muted)]">
                           {ev.summary}
                         </p>
                       )}
@@ -767,7 +767,7 @@ export function EditorialHomepage() {
             />
             {emerging.section_status !== "available" && <EditorialNotice envelope={emerging} />}
             {emerging.data && emerging.data.pools.length > 0 && (
-              <ul className="divide-y divide-[#C9C1B0]">
+              <ul className="divide-y divide-[var(--editorial-rule)]">
                 {emerging.data.pools.map((p) => (
                   <li
                     key={p.pool_id}
@@ -776,17 +776,17 @@ export function EditorialHomepage() {
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <Link
                         href={`/markets/pools/${encodeURIComponent(p.pool_address)}`}
-                        className="block truncate font-serif text-[15px] font-medium text-[#141413] hover:text-[#A62B20] hover:underline"
+                        className="block truncate font-serif text-[15px] font-medium text-[var(--editorial-ink)] hover:text-[var(--editorial-crimson)] hover:underline"
                       >
                         {p.name ?? p.pool_address}
                       </Link>
-                      <p className="font-mono text-[10px] text-[#4A4740]">
+                      <p className="font-mono text-[10px] text-[var(--editorial-muted)]">
                         {p.dex_name ?? "DEX"} · {p.monitoring_status} · {p.discovery_source}
                       </p>
                     </div>
                     <div className="shrink-0 text-right font-mono text-[11px] tabular-nums">
-                      <p className="text-[#141413]">Liq {formatUsdCompact(p.pool_liquidity_usd)}</p>
-                      <p className="text-[#4A4740]">Vol {formatUsdCompact(p.pool_volume_24h_usd)}</p>
+                      <p className="text-[var(--editorial-ink)]">Liq {formatUsdCompact(p.pool_liquidity_usd)}</p>
+                      <p className="text-[var(--editorial-muted)]">Vol {formatUsdCompact(p.pool_volume_24h_usd)}</p>
                     </div>
                   </li>
                 ))}
@@ -812,12 +812,12 @@ export function EditorialHomepage() {
             {news.data.map((item) => {
               const safeLink = isSafeHttpUrl(item.url);
               return (
-                <li key={item.id} className="border-b border-[#C9C1B0] pb-2.5">
+                <li key={item.id} className="border-b border-[var(--editorial-rule)] pb-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
-                    <span className="uppercase tracking-wider text-[#4A4740]">
+                    <span className="uppercase tracking-wider text-[var(--editorial-muted)]">
                       External · {item.source_name ?? item.source}
                     </span>
-                    <span className="text-[#4A4740]">
+                    <span className="text-[var(--editorial-muted)]">
                       {formatUtcTimestamp(item.published_at ?? item.ingested_at)}
                     </span>
                   </div>
@@ -826,16 +826,16 @@ export function EditorialHomepage() {
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-1 inline-flex items-start gap-1.5 font-serif text-[15px] font-medium leading-snug text-[#141413] hover:text-[#A62B20] hover:underline"
+                      className="mt-1 inline-flex items-start gap-1.5 font-serif text-[15px] font-medium leading-snug text-[var(--editorial-ink)] hover:text-[var(--editorial-crimson)] hover:underline"
                     >
                       <span>{item.title}</span>
                       <ExternalLink
-                        className="mt-0.5 h-3 w-3 shrink-0 text-[#4A4740]"
+                        className="mt-0.5 h-3 w-3 shrink-0 text-[var(--editorial-muted)]"
                         aria-hidden="true"
                       />
                     </a>
                   ) : (
-                    <p className="mt-1 font-serif text-[15px] font-medium text-[#141413]">
+                    <p className="mt-1 font-serif text-[15px] font-medium text-[var(--editorial-ink)]">
                       {item.title}
                     </p>
                   )}
@@ -845,26 +845,26 @@ export function EditorialHomepage() {
           </ul>
         )}
         {news.coverage_note && (
-          <p className="font-mono text-[10px] text-[#4A4740]">{news.coverage_note}</p>
+          <p className="font-mono text-[10px] text-[var(--editorial-muted)]">{news.coverage_note}</p>
         )}
       </section>
 
       {/* E. Broadsheet Print Footer */}
-      <footer className="mt-6 flex flex-col justify-between gap-3 border-t-2 border-[#141413] pt-4 font-mono text-[11px] text-[#4A4740] sm:flex-row sm:items-center">
+      <footer className="mt-6 flex flex-col justify-between gap-3 border-t-2 border-[var(--editorial-ink)] pt-4 font-mono text-[11px] text-[var(--editorial-muted)] sm:flex-row sm:items-center">
         <div>
           THE SMIP DISPATCH · EVIDENCE-ONLY RESEARCH · ASSEMBLED {formatUtcTimestamp(data.as_of)}
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 uppercase">
           <span>NOT FINANCIAL ADVICE</span>
-          <Link href="/reports" className="text-[#141413] hover:text-[#A62B20] hover:underline">
+          <Link href="/reports" className="text-[var(--editorial-ink)] hover:text-[var(--editorial-crimson)] hover:underline">
             Archive
           </Link>
-          <Link href="/markets" className="text-[#141413] hover:text-[#A62B20] hover:underline">
+          <Link href="/markets" className="text-[var(--editorial-ink)] hover:text-[var(--editorial-crimson)] hover:underline">
             Markets
           </Link>
           <Link
             href="/intelligence"
-            className="text-[#141413] hover:text-[#A62B20] hover:underline"
+            className="text-[var(--editorial-ink)] hover:text-[var(--editorial-crimson)] hover:underline"
           >
             Intelligence
           </Link>

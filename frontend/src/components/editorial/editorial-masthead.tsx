@@ -81,32 +81,32 @@ export function EditorialMasthead({
   return (
     <header className="space-y-0">
       {/* Iconic 3-Part Broadsheet Masthead Grid */}
-      <div className="grid grid-cols-1 items-center gap-3 border-b-2 border-[#141413] pb-3.5 md:grid-cols-12">
+      <div className="grid grid-cols-1 items-center gap-3 border-b-2 border-[var(--editorial-ink)] pb-3.5 md:grid-cols-12">
         {/* Left Box: Real Solana RPC Telemetry (never fabricated) */}
-        <div className="border border-[#141413] bg-[#EAE3D2]/45 p-2.5 font-mono text-[11px] leading-snug tabular-nums md:col-span-3">
-          <div className="font-semibold uppercase tracking-wider text-[#141413]">
+        <div className="border border-[var(--editorial-ink)] bg-[var(--editorial-paper-dark)]/45 p-2.5 font-mono text-[11px] leading-snug tabular-nums md:col-span-3">
+          <div className="font-semibold uppercase tracking-wider text-[var(--editorial-ink)]">
             Solana RPC Telemetry
           </div>
           {netTelemetry.epoch !== null || netTelemetry.totalTps !== null ? (
             <>
-              <div className="mt-0.5 text-[#4A4740]">
+              <div className="mt-0.5 text-[var(--editorial-muted)]">
                 EPOCH {netTelemetry.epoch ?? "—"}{" "}
                 {netTelemetry.totalTps ? (
                   <>
                     · TPS:{" "}
-                    <span className="font-semibold text-[#141413]">
+                    <span className="font-semibold text-[var(--editorial-ink)]">
                       {formatDecimalFixed(netTelemetry.totalTps, 0)}
                     </span>
                   </>
                 ) : null}
               </div>
-              <div className="text-[#4A4740]">
+              <div className="text-[var(--editorial-muted)]">
                 STATUS:{" "}
                 <span
                   className={
                     netTelemetry.isStale
                       ? "font-semibold text-amber-800"
-                      : "font-semibold text-[#185A3B]"
+                      : "font-semibold text-[var(--editorial-forest)]"
                   }
                 >
                   {netTelemetry.isStale ? "STALE SNAPSHOT" : "VERIFIED RPC"}
@@ -114,30 +114,30 @@ export function EditorialMasthead({
               </div>
             </>
           ) : (
-            <div className="mt-0.5 text-[#4A4740]">RPC telemetry snapshot pending</div>
+            <div className="mt-0.5 text-[var(--editorial-muted)]">RPC telemetry snapshot pending</div>
           )}
         </div>
 
         {/* Center Broadsheet Titleplate */}
         <div className="py-1 text-center md:col-span-6">
-          <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.22em] text-[#4A4740]">
+          <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--editorial-muted)]">
             Solana Market Intelligence Platform · Evidence-Only Desk
           </div>
-          <h1 className="font-display text-4xl font-black uppercase leading-none tracking-tight text-[#141413] sm:text-5xl lg:text-[3.35rem]">
+          <h1 className="font-display text-4xl font-black uppercase leading-none tracking-tight text-[var(--editorial-ink)] sm:text-5xl lg:text-[3.35rem]">
             The SMIP Dispatch
           </h1>
-          <p className="mt-1.5 font-serif text-[14px] italic text-[#4A4740]">
+          <p className="mt-1.5 font-serif text-[14px] italic text-[var(--editorial-muted)]">
             Deterministic On-Chain Liquidity Surveillance &amp; Verified Ecosystem Reporting
           </p>
         </div>
 
         {/* Right Box: Inverted Solid-Ink Edition Plate */}
-        <div className="border border-[#141413] bg-[#141413] p-2.5 text-left font-mono text-[11px] leading-snug text-[#F4F0E6] tabular-nums md:col-span-3 md:text-right">
+        <div className="border border-[var(--editorial-ink)] bg-[var(--editorial-ink)] p-2.5 text-left font-mono text-[11px] leading-snug text-[var(--editorial-paper)] tabular-nums md:col-span-3 md:text-right">
           <div className="font-semibold uppercase tracking-wider">
             {formatShortEditionDate(asOf)}
           </div>
-          <div className="mt-0.5 uppercase text-[#F4F0E6]/90">{editionLabel}</div>
-          <div className="text-[10px] text-[#F4F0E6]/75">
+          <div className="mt-0.5 uppercase text-[var(--editorial-paper)]/90">{editionLabel}</div>
+          <div className="text-[10px] text-[var(--editorial-paper)]/75">
             ASSEMBLED {formatUtcTimestamp(asOf)}
           </div>
         </div>
@@ -146,30 +146,30 @@ export function EditorialMasthead({
       {/* Sharp-Bordered Print Section Navigation Bar */}
       <nav
         aria-label="Edition sections"
-        className="flex flex-wrap items-center justify-between gap-2 border-b border-[#141413] py-2 font-mono text-[11px]"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--editorial-ink)] py-2 font-mono text-[11px]"
       >
         <div className="flex flex-wrap items-center gap-1.5">
           <a
             href="#lead-edition"
-            className="border border-[#141413] bg-[#141413] px-3 py-1 font-semibold uppercase text-[#F4F0E6] transition-colors hover:bg-[#A62B20] hover:border-[#A62B20]"
+            className="border border-[var(--editorial-ink)] bg-[var(--editorial-ink)] px-3 py-1 font-semibold uppercase text-[var(--editorial-paper)] transition-colors hover:bg-[var(--editorial-crimson)] hover:border-[var(--editorial-crimson)]"
           >
             Front Page
           </a>
           <a
             href="#supporting-research"
-            className="border border-[#141413] bg-[#F4F0E6] px-3 py-1 font-semibold uppercase text-[#141413] transition-colors hover:bg-[#EAE3D2]"
+            className="border border-[var(--editorial-ink)] bg-[var(--editorial-paper)] px-3 py-1 font-semibold uppercase text-[var(--editorial-ink)] transition-colors hover:bg-[var(--editorial-paper-dark)]"
           >
             Supporting Briefs
           </a>
           <a
             href="#market-dispatches"
-            className="border border-[#141413] bg-[#F4F0E6] px-3 py-1 font-semibold uppercase text-[#141413] transition-colors hover:bg-[#EAE3D2]"
+            className="border border-[var(--editorial-ink)] bg-[var(--editorial-paper)] px-3 py-1 font-semibold uppercase text-[var(--editorial-ink)] transition-colors hover:bg-[var(--editorial-paper-dark)]"
           >
             Wire Dispatches
           </a>
           <a
             href="#ecosystem-wire"
-            className="border border-[#141413] bg-[#F4F0E6] px-3 py-1 font-semibold uppercase text-[#141413] transition-colors hover:bg-[#EAE3D2]"
+            className="border border-[var(--editorial-ink)] bg-[var(--editorial-paper)] px-3 py-1 font-semibold uppercase text-[var(--editorial-ink)] transition-colors hover:bg-[var(--editorial-paper-dark)]"
           >
             Ecosystem Wire
           </a>
@@ -178,13 +178,13 @@ export function EditorialMasthead({
         <div className="flex flex-wrap items-center gap-1.5">
           <Link
             href="/reports"
-            className="border border-[#A62B20] bg-[#F4F0E6] px-3 py-1 font-semibold uppercase text-[#A62B20] transition-colors hover:bg-[#A62B20] hover:text-[#F4F0E6]"
+            className="border border-[var(--editorial-crimson)] bg-[var(--editorial-paper)] px-3 py-1 font-semibold uppercase text-[var(--editorial-crimson)] transition-colors hover:bg-[var(--editorial-crimson)] hover:text-[var(--editorial-paper)]"
           >
             Archive →
           </Link>
           <Link
             href="/markets"
-            className="border border-[#141413] bg-[#F4F0E6] px-2.5 py-1 font-semibold uppercase text-[#141413] transition-colors hover:bg-[#EAE3D2]"
+            className="border border-[var(--editorial-ink)] bg-[var(--editorial-paper)] px-2.5 py-1 font-semibold uppercase text-[var(--editorial-ink)] transition-colors hover:bg-[var(--editorial-paper-dark)]"
           >
             Markets
           </Link>
@@ -192,7 +192,7 @@ export function EditorialMasthead({
             type="button"
             onClick={onRefresh}
             disabled={refreshing}
-            className="inline-flex items-center gap-1 border border-[#141413] bg-[#EAE3D2]/60 px-2.5 py-1 font-semibold uppercase text-[#141413] transition-colors hover:bg-[#141413] hover:text-[#F4F0E6] disabled:opacity-50"
+            className="inline-flex items-center gap-1 border border-[var(--editorial-ink)] bg-[var(--editorial-paper-dark)]/60 px-2.5 py-1 font-semibold uppercase text-[var(--editorial-ink)] transition-colors hover:bg-[var(--editorial-ink)] hover:text-[var(--editorial-paper)] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
@@ -204,16 +204,16 @@ export function EditorialMasthead({
       </nav>
 
       {/* Double-Ruled Timestamped Market Tape (real API data only) */}
-      <div className="double-rule-b flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 bg-[#F4F0E6] px-2 py-1.5 font-mono text-[11px] tabular-nums">
+      <div className="double-rule-b flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 bg-[var(--editorial-paper)] px-2 py-1.5 font-mono text-[11px] tabular-nums">
         {snapData ? (
           <>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="font-semibold uppercase text-[#A62B20]">
+              <span className="font-semibold uppercase text-[var(--editorial-crimson)]">
                 Market Tape
                 {snapshot.as_of ? ` (${formatUtcTimestamp(snapshot.as_of)})` : ""}:
               </span>
               <span>
-                <span className="font-semibold text-[#141413]">SOL</span>{" "}
+                <span className="font-semibold text-[var(--editorial-ink)]">SOL</span>{" "}
                 {snapData.sol_price_usd ? (
                   formatUsdPrice(snapData.sol_price_usd)
                 ) : (
@@ -223,49 +223,49 @@ export function EditorialMasthead({
                   <span
                     className={
                       solDelta.direction === "up"
-                        ? "ml-1 font-semibold text-[#185A3B]"
+                        ? "ml-1 font-semibold text-[var(--editorial-forest)]"
                         : solDelta.direction === "down"
-                          ? "ml-1 font-semibold text-[#A62B20]"
-                          : "ml-1 text-[#4A4740]"
+                          ? "ml-1 font-semibold text-[var(--editorial-crimson)]"
+                          : "ml-1 text-[var(--editorial-muted)]"
                     }
                   >
                     {solDelta.text}
                   </span>
                 )}
               </span>
-              <span className="text-[#C9C1B0]" aria-hidden="true">
+              <span className="text-[var(--editorial-rule)]" aria-hidden="true">
                 |
               </span>
               <span>
-                <span className="text-[#4A4740]">SOL 24H VOL</span>{" "}
-                <strong className="font-semibold text-[#141413]">
+                <span className="text-[var(--editorial-muted)]">SOL 24H VOL</span>{" "}
+                <strong className="font-semibold text-[var(--editorial-ink)]">
                   {formatUsdCompact(snapData.sol_volume_24h_usd)}
                 </strong>
               </span>
-              <span className="text-[#C9C1B0]" aria-hidden="true">
+              <span className="text-[var(--editorial-rule)]" aria-hidden="true">
                 |
               </span>
               <span>
-                <span className="text-[#4A4740]">BREADTH</span>{" "}
-                <span className="font-semibold text-[#185A3B]">
+                <span className="text-[var(--editorial-muted)]">BREADTH</span>{" "}
+                <span className="font-semibold text-[var(--editorial-forest)]">
                   {formatInteger(snapData.breadth_advancing)}▲
                 </span>{" "}
-                <span className="font-semibold text-[#A62B20]">
+                <span className="font-semibold text-[var(--editorial-crimson)]">
                   {formatInteger(snapData.breadth_declining)}▼
                 </span>{" "}
-                <span className="text-[#4A4740]">
+                <span className="text-[var(--editorial-muted)]">
                   / {formatInteger(snapData.tracked_assets_count)}
                 </span>
               </span>
-              <span className="text-[#C9C1B0]" aria-hidden="true">
+              <span className="text-[var(--editorial-rule)]" aria-hidden="true">
                 |
               </span>
               <span>
-                <span className="text-[#4A4740]">POOLS</span>{" "}
-                <strong className="font-semibold text-[#141413]">
+                <span className="text-[var(--editorial-muted)]">POOLS</span>{" "}
+                <strong className="font-semibold text-[var(--editorial-ink)]">
                   {formatInteger(snapData.monitored_pools_count)}
                 </strong>{" "}
-                <span className="text-[#4A4740]">
+                <span className="text-[var(--editorial-muted)]">
                   ({formatInteger(snapData.eligible_pools_count)} eligible)
                 </span>
               </span>
@@ -275,14 +275,14 @@ export function EditorialMasthead({
             )}
           </>
         ) : (
-          <span className="text-[#4A4740]">
+          <span className="text-[var(--editorial-muted)]">
             {snapshot.status_reason ?? "Market tape observations are currently unavailable."}
           </span>
         )}
       </div>
 
       {coverageNote && (
-        <p className="pt-2 font-mono text-[10px] leading-relaxed text-[#4A4740]">{coverageNote}</p>
+        <p className="pt-2 font-mono text-[10px] leading-relaxed text-[var(--editorial-muted)]">{coverageNote}</p>
       )}
     </header>
   );

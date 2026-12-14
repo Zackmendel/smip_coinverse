@@ -5,6 +5,7 @@ import * as React from "react";
 export type ThemeMode = "light" | "dark";
 
 const STORAGE_KEY = "smip_theme";
+const THEME_CHANGE_EVENT = "smip:theme-change";
 
 interface ThemeContextValue {
   theme: ThemeMode;
@@ -29,51 +30,61 @@ function applyThemeToDocument(mode: ThemeMode): void {
   }
 }
 
+function getClientThemeSnapshot(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+    const prefersDark =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return prefersDark ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+function getServerThemeSnapshot(): ThemeMode {
+  return "light";
+}
+
+function subscribeTheme(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", callback);
+  window.addEventListener(THEME_CHANGE_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(THEME_CHANGE_EVENT, callback);
+  };
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = React.useState<ThemeMode>("light");
+  const theme = React.useSyncExternalStore(
+    subscribeTheme,
+    getClientThemeSnapshot,
+    getServerThemeSnapshot
+  );
 
   React.useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved === "light" || saved === "dark") {
-        setThemeState(saved);
-        applyThemeToDocument(saved);
-        return;
-      }
-      // First-time visitor: light remains the default unless OS explicitly prefers dark
-      const prefersDark =
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches;
-      const initial: ThemeMode = prefersDark ? "dark" : "light";
-      setThemeState(initial);
-      applyThemeToDocument(initial);
-    } catch {
-      applyThemeToDocument("light");
-    }
-  }, []);
+    applyThemeToDocument(theme);
+  }, [theme]);
 
   const setTheme = React.useCallback((next: ThemeMode) => {
-    setThemeState(next);
     applyThemeToDocument(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
     } catch {
       // Ignore storage quota/privacy-mode errors
     }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
+    }
   }, []);
 
   const toggleTheme = React.useCallback(() => {
-    setThemeState((prev) => {
-      const next: ThemeMode = prev === "dark" ? "light" : "dark";
-      applyThemeToDocument(next);
-      try {
-        window.localStorage.setItem(STORAGE_KEY, next);
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  }, []);
+    const current = getClientThemeSnapshot();
+    const next: ThemeMode = current === "dark" ? "light" : "dark";
+    setTheme(next);
+  }, [setTheme]);
 
   const value = React.useMemo(
     () => ({ theme, setTheme, toggleTheme }),
