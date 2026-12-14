@@ -5,6 +5,7 @@ using ephemeral test-only keypairs and secrets. Never touches production .env or
 """
 
 from typing import Any
+import uuid
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 import httpx
@@ -33,12 +34,16 @@ def build_test_admin_settings(
     **extra: Any,
 ) -> tuple[DatabaseSettings, Ed25519PrivateKey, str]:
     priv, wallet = generate_test_solana_keypair()
+    session_secret = extra.pop(
+        "smip_auth_session_secret",
+        SecretStr(f"smip-ephemeral-test-secret-{uuid.uuid4().hex}-0123456789"),
+    )
     settings = DatabaseSettings(
         _env_file=None,
         database_url=database_url,
         cors_origins=[TEST_ORIGIN, "http://localhost:3000"],
         smip_admin_wallet_address=wallet,
-        smip_auth_session_secret=SecretStr(TEST_AUTH_SECRET),
+        smip_auth_session_secret=session_secret,
         smip_auth_session_ttl_hours=12,
         smip_auth_challenge_ttl_minutes=5,
         **extra,

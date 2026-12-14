@@ -26,7 +26,14 @@ import {
   submitWorkspaceResearchRequest,
   updateWorkspacePrivateReportSocialDraft,
 } from "@/lib/api";
-import { formatUtcTimestamp, truncateAddress } from "@/lib/format";
+import {
+  formatDecimalFixed,
+  formatRatioPercent,
+  formatTokenQuantity,
+  formatUsdCompact,
+  formatUtcTimestamp,
+  truncateAddress,
+} from "@/lib/format";
 import type {
   AiReportDetail,
   AiReportSummary,
@@ -62,6 +69,51 @@ function reportStatusVariant(
   if (status === "rejected") return "negative";
   if (status === "in_review" || status === "changes_requested") return "warning";
   return "secondary";
+}
+
+function formatClaimValue(value: string, unit: string): string {
+  if (unit === "usd") return formatUsdCompact(value);
+  if (unit === "percent") return `${formatDecimalFixed(value, 2)}%`;
+  if (unit === "ratio") return formatRatioPercent(value, 2);
+  if (unit === "tokens") return formatTokenQuantity(value);
+  return formatDecimalFixed(value, 0);
+}
+
+interface ParsedObservation {
+  statement: string;
+  classification: string;
+  numericClaims: Array<{ metric: string; value: string; unit: string }>;
+}
+
+function parseObservations(raw: unknown): ParsedObservation[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ParsedObservation[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.statement !== "string" || !rec.statement.trim()) continue;
+    const rawClaims = Array.isArray(rec.numeric_claims) ? rec.numeric_claims : [];
+    const claims: Array<{ metric: string; value: string; unit: string }> = [];
+    for (const c of rawClaims) {
+      if (c && typeof c === "object") {
+        const cr = c as Record<string, unknown>;
+        if (
+          typeof cr.metric === "string" &&
+          typeof cr.value === "string" &&
+          typeof cr.unit === "string"
+        ) {
+          claims.push({ metric: cr.metric, value: cr.value, unit: cr.unit });
+        }
+      }
+    }
+    out.push({
+      statement: rec.statement.trim(),
+      classification:
+        typeof rec.classification === "string" ? rec.classification : "fact",
+      numericClaims: claims,
+    });
+  }
+  return out;
 }
 
 function formatReportTypeLabel(reportType: string): string {
@@ -631,6 +683,9 @@ export function PrivateReportsReviewPanel({
     typeof content.market_conditions === "string"
       ? content.market_conditions
       : null;
+  const keyObservations = parseObservations(content.key_observations);
+  const riskFactors = parseObservations(content.risk_factors);
+  const positiveDevelopments = parseObservations(content.positive_developments);
   const limitations = Array.isArray(content.limitations)
     ? content.limitations.filter((x): x is string => typeof x === "string")
     : [];
@@ -775,6 +830,68 @@ export function PrivateReportsReviewPanel({
                     <p className="text-sm leading-relaxed text-stone-700">
                       {marketConditions}
                     </p>
+                  </div>
+                )}
+
+                {keyObservations.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="font-mono text-[11px] uppercase tracking-wider text-stone-500">
+                      Key Observations ({keyObservations.length})
+                    </h3>
+                    <ul className="space-y-2">
+                      {keyObservations.map((obs, idx) => (
+                        <li
+                          key={idx}
+                          className="rounded border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs text-stone-800"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="leading-relaxed">{obs.statement}</p>
+                            <Badge variant="outline" className="shrink-0 font-mono text-[10px]">
+                              {obs.classification}
+                            </Badge>
+                          </div>
+                          {obs.numericClaims.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {obs.numericClaims.map((c, ci) => (
+                                <span
+                                  key={ci}
+                                  title={`Exact value: ${c.value} (${c.unit})`}
+                                  className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-stone-700 ring-1 ring-stone-200"
+                                >
+                                  {c.metric}: {formatClaimValue(c.value, c.unit)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {positiveDevelopments.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h3 className="font-mono text-[11px] uppercase tracking-wider text-stone-500">
+                      Constructive Signals
+                    </h3>
+                    <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700">
+                      {positiveDevelopments.map((obs, idx) => (
+                        <li key={idx}>{obs.statement}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {riskFactors.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h3 className="font-mono text-[11px] uppercase tracking-wider text-stone-500">
+                      Risk Factors
+                    </h3>
+                    <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700">
+                      {riskFactors.map((obs, idx) => (
+                        <li key={idx}>{obs.statement}</li>
+                      ))}
+                    </ul>
                   </div>
                 )}
 

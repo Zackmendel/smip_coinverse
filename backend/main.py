@@ -18,6 +18,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from backend.api.rate_limit import (
+    RateLimitExceededError,
+    RateLimitStoreError,
+    build_rate_limit_429_response,
+    build_rate_limit_503_response,
+    consume_rate_limit_bucket,
+    resolve_client_ip,
+)
 from backend.api.routes import (
     admin_users_router,
     assets_router,
@@ -81,8 +89,41 @@ def create_app(
         allow_headers=["Accept", "Content-Type", "X-CSRF-Token"],
     )
 
+    def _is_public_get_rate_limited(request: Request) -> bool:
+        if request.method.upper() != "GET":
+            return False
+        path = request.url.path
+        if not path.startswith("/api/v1/"):
+            return False
+        # Exclude operational/health endpoints and non-public auth/workspace/admin prefixes.
+        excluded_prefixes = (
+            "/api/v1/health",
+            "/api/v1/auth/",
+            "/api/v1/workspace/",
+            "/api/v1/admin/",
+        )
+        return not path.startswith(excluded_prefixes)
+
     @app.middleware("http")
     async def security_and_cache_headers(request: Request, call_next):
+        active_cfg = getattr(request.app.state, "settings", cfg)
+        if _is_public_get_rate_limited(request):
+            client_ip = resolve_client_ip(request, active_cfg)
+            try:
+                decision = await consume_rate_limit_bucket(
+                    getattr(request.app.state, "session_factory", None),
+                    scope="public_get:ip",
+                    identity=client_ip,
+                    limit=active_cfg.smip_rate_limit_public_get_per_min,
+                    settings=active_cfg,
+                    require_configured_secret=False,
+                    failure_policy=active_cfg.smip_rate_limit_public_get_failure_mode,  # type: ignore[arg-type]
+                )
+            except RateLimitStoreError:
+                return build_rate_limit_503_response()
+            if not decision.allowed:
+                return build_rate_limit_429_response(decision.retry_after_seconds)
+
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -97,6 +138,18 @@ def create_app(
         elif request.url.path.startswith("/api/v1/") and response.status_code == 200:
             response.headers.setdefault("Cache-Control", "public, max-age=30, stale-while-revalidate=60")
         return response
+
+    @app.exception_handler(RateLimitExceededError)
+    async def rate_limit_exceeded_handler(
+        _request: Request, exc: RateLimitExceededError
+    ) -> JSONResponse:
+        return build_rate_limit_429_response(exc.retry_after_seconds)
+
+    @app.exception_handler(RateLimitStoreError)
+    async def rate_limit_store_error_handler(
+        _request: Request, _exc: RateLimitStoreError
+    ) -> JSONResponse:
+        return build_rate_limit_503_response()
 
     @app.exception_handler(Exception)
     async def generic_exception_handler(request: Request, exc: Exception) -> JSONResponse:

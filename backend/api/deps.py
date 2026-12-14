@@ -5,6 +5,10 @@ from datetime import datetime
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from backend.api.rate_limit import (
+    RateLimitExceededError,
+    consume_rate_limit_bucket,
+)
 from backend.auth.service import (
     AdminSessionContext,
     AuthenticatedUserContext,
@@ -81,6 +85,29 @@ async def require_authenticated_user(
             )
         except AuthForbiddenError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        # Enforce per-user authenticated mutation rate limit once per request (no duplicate counting).
+        if not getattr(request.state, "_smip_rl_mutation_checked", False):
+            request.state._smip_rl_mutation_checked = True
+            path = request.url.path
+            if path.startswith("/api/v1/workspace/"):
+                scope = "workspace_mut:user"
+                limit = cfg.smip_rate_limit_workspace_mutation_per_min
+            else:
+                scope = "admin_mut:user"
+                limit = cfg.smip_rate_limit_admin_mutation_per_min
+
+            decision = await consume_rate_limit_bucket(
+                getattr(request.app.state, "session_factory", None),
+                scope=scope,
+                identity=str(user_ctx.user_id),
+                limit=limit,
+                settings=cfg,
+                require_configured_secret=True,
+                failure_policy="fail_closed",
+            )
+            if not decision.allowed:
+                raise RateLimitExceededError(decision.retry_after_seconds)
 
     return user_ctx
 

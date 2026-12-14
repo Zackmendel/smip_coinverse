@@ -2,7 +2,7 @@
 
 from datetime import datetime
 import uuid
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, desc, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, desc, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -66,5 +66,32 @@ class AdminAuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ApiRateLimitBucket(Base):
+    """PostgreSQL UNLOGGED fixed-window distributed rate-limit counter (V2.7-C1).
+
+    Accepted limitation: an unclean PostgreSQL crash/restart resets UNLOGGED buckets.
+    """
+
+    __tablename__ = "api_rate_limit_buckets"
+    __table_args__ = (
+        CheckConstraint(
+            "length(btrim(bucket_key)) BETWEEN 1 AND 128",
+            name="key_len",
+        ),
+        CheckConstraint("request_count >= 1", name="count_positive"),
+        CheckConstraint("window_expires_at > window_start", name="window_valid"),
+        Index("ix_api_rate_limit_buckets_expires", "window_expires_at"),
+        {"prefixes": ["UNLOGGED"]},
+    )
+
+    bucket_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    window_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

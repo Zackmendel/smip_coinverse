@@ -7,6 +7,7 @@
  */
 
 import type {
+  AdminUserRecord,
   AiReportDetail,
   AiReportSummary,
   AlertAcknowledgementResponse,
@@ -847,4 +848,48 @@ export async function fetchWorkspaceTelegramStatus(
   signal?: AbortSignal
 ): Promise<SubscriberTelegramStatus> {
   return requestJson<SubscriberTelegramStatus>("/api/v1/workspace/telegram/status", signal);
+}
+
+// --- V2.6 Admin Subscriber Allowlist Management Endpoints ---
+
+export async function fetchAdminUsers(
+  options: { limit?: number; offset?: number; signal?: AbortSignal } = {}
+): Promise<PaginatedResponse<AdminUserRecord>> {
+  const qs = buildQuery({
+    limit: options.limit ?? 100,
+    offset: options.offset ?? 0,
+  });
+  return requestJson<PaginatedResponse<AdminUserRecord>>(
+    `/api/v1/admin/users${qs}`,
+    options.signal
+  );
+}
+
+export async function createAdminUser(payload: {
+  walletAddress: string;
+  displayLabel?: string;
+  role?: "admin" | "subscriber";
+}): Promise<AdminUserRecord> {
+  return requestJson<AdminUserRecord>("/api/v1/admin/users", {
+    method: "POST",
+    body: {
+      wallet_address: payload.walletAddress.trim(),
+      display_label: payload.displayLabel?.trim() ? payload.displayLabel.trim() : null,
+      role: payload.role ?? "subscriber",
+    },
+  });
+}
+
+export async function deactivateAdminUser(userId: string): Promise<AdminUserRecord> {
+  return requestJson<AdminUserRecord>(
+    `/api/v1/admin/users/${encodeURIComponent(userId)}/deactivate`,
+    { method: "POST" }
+  );
+}
+
+export async function reactivateAdminUser(userId: string): Promise<AdminUserRecord> {
+  return requestJson<AdminUserRecord>(
+    `/api/v1/admin/users/${encodeURIComponent(userId)}/reactivate`,
+    { method: "POST" }
+  );
 }

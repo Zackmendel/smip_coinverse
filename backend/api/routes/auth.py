@@ -12,6 +12,12 @@ from backend.api.deps import (
     get_optional_authenticated_user,
     get_session,
 )
+from backend.api.rate_limit import (
+    RateLimitExceededError,
+    consume_rate_limit_bucket,
+    resolve_client_ip,
+)
+from backend.auth.solana import validate_solana_public_key
 from backend.auth.service import (
     AuthenticatedUserContext,
     AuthConfigurationError,
@@ -73,10 +79,48 @@ async def issue_auth_challenge(
 ) -> AuthChallengeResponse:
     response.headers["Cache-Control"] = "no-store"
     cfg = get_app_settings(request)
+    if not cfg.admin_auth_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Wallet authentication is not configured on the backend.",
+        )
+
+    session_factory = getattr(request.app.state, "session_factory", None)
+    client_ip = resolve_client_ip(request, cfg)
+    ip_decision = await consume_rate_limit_bucket(
+        session_factory,
+        scope="auth_challenge:ip",
+        identity=client_ip,
+        limit=cfg.smip_rate_limit_auth_challenge_ip_per_min,
+        settings=cfg,
+        require_configured_secret=True,
+        failure_policy="fail_closed",
+    )
+    if not ip_decision.allowed:
+        raise RateLimitExceededError(ip_decision.retry_after_seconds)
+
+    normalized_wallet = payload.wallet_address.strip()
+    try:
+        validate_solana_public_key(normalized_wallet)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Malformed Solana wallet address: {exc}") from exc
+
+    wallet_decision = await consume_rate_limit_bucket(
+        session_factory,
+        scope="auth_challenge:wallet",
+        identity=normalized_wallet,
+        limit=cfg.smip_rate_limit_auth_challenge_wallet_per_min,
+        settings=cfg,
+        require_configured_secret=True,
+        failure_policy="fail_closed",
+    )
+    if not wallet_decision.allowed:
+        raise RateLimitExceededError(wallet_decision.retry_after_seconds)
+
     try:
         issued = await create_auth_challenge(
             session,
-            wallet_address=payload.wallet_address,
+            wallet_address=normalized_wallet,
             request=request,
             settings=cfg,
         )
@@ -116,11 +160,49 @@ async def verify_auth_challenge(
 ) -> AuthSessionResponse:
     response.headers["Cache-Control"] = "no-store"
     cfg = get_app_settings(request)
+    if not cfg.admin_auth_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Wallet authentication is not configured on the backend.",
+        )
+
+    session_factory = getattr(request.app.state, "session_factory", None)
+    client_ip = resolve_client_ip(request, cfg)
+    ip_decision = await consume_rate_limit_bucket(
+        session_factory,
+        scope="auth_verify:ip",
+        identity=client_ip,
+        limit=cfg.smip_rate_limit_auth_verify_ip_per_min,
+        settings=cfg,
+        require_configured_secret=True,
+        failure_policy="fail_closed",
+    )
+    if not ip_decision.allowed:
+        raise RateLimitExceededError(ip_decision.retry_after_seconds)
+
+    normalized_wallet = payload.wallet_address.strip()
+    try:
+        validate_solana_public_key(normalized_wallet)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=f"Malformed Solana wallet address: {exc}") from exc
+
+    wallet_decision = await consume_rate_limit_bucket(
+        session_factory,
+        scope="auth_verify:wallet",
+        identity=normalized_wallet,
+        limit=cfg.smip_rate_limit_auth_verify_wallet_per_min,
+        settings=cfg,
+        require_configured_secret=True,
+        failure_policy="fail_closed",
+    )
+    if not wallet_decision.allowed:
+        raise RateLimitExceededError(wallet_decision.retry_after_seconds)
+
     try:
         admin_ctx, raw_token, ttl_seconds = await verify_challenge_and_create_session(
             session,
             challenge_id=payload.challenge_id,
-            wallet_address=payload.wallet_address,
+            wallet_address=normalized_wallet,
             signature=payload.signature,
             request=request,
             settings=cfg,

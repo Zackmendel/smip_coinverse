@@ -5,13 +5,15 @@ import { LogOut, ShieldCheck, Wallet, X } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { truncateAddress } from "@/lib/format";
+import { formatUtcTimestamp, truncateAddress } from "@/lib/format";
 
 export function WalletAuthControl() {
   const {
     isAuthenticated,
     isAdmin,
     walletAddress,
+    displayLabel,
+    expiresAt,
     loading,
     authenticating,
     error,
@@ -26,6 +28,16 @@ export function WalletAuthControl() {
     );
   }
 
+  const walletTooltip = walletAddress
+    ? [
+        displayLabel ? `${displayLabel}` : null,
+        walletAddress,
+        expiresAt ? `Session expires ${formatUtcTimestamp(expiresAt)}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
+
   return (
     <div className="relative flex items-center gap-2">
       {isAuthenticated && walletAddress ? (
@@ -38,9 +50,10 @@ export function WalletAuthControl() {
             {isAdmin ? "Admin" : "Subscriber"}
           </Badge>
           <span
-            title={walletAddress}
+            title={walletTooltip}
             className="rounded border border-stone-200 bg-white px-2 py-1 font-mono text-[11px] text-stone-700"
           >
+            {displayLabel ? `${displayLabel} · ` : ""}
             {truncateAddress(walletAddress, 4, 4)}
           </span>
           <Button

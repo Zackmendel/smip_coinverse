@@ -18,6 +18,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { AdminUsersPanel } from "@/components/workspace/admin-users-panel";
 import {
   PrivateReportsReviewPanel,
   ResearchRequestsPanel,
@@ -63,7 +64,8 @@ type WorkspaceTab =
   | "rules"
   | "deliveries"
   | "research"
-  | "reports";
+  | "reports"
+  | "admin_users";
 
 function severityBadgeVariant(
   severity: string
@@ -558,10 +560,10 @@ export function MyIntelligenceWorkspace() {
       </header>
 
       {/* Summary Strip */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <div className="rounded-md border border-stone-200 bg-white px-4 py-3">
           <p className="font-mono text-[11px] uppercase tracking-wider text-stone-500">
-            Watched Targets
+            Watchlist
           </p>
           <p className="mt-1 font-serif text-2xl font-semibold text-stone-950">
             {watchlist.length}
@@ -588,10 +590,29 @@ export function MyIntelligenceWorkspace() {
         </div>
         <div className="rounded-md border border-stone-200 bg-white px-4 py-3">
           <p className="font-mono text-[11px] uppercase tracking-wider text-stone-500">
-            Unacknowledged Alerts
+            Unread Alerts
           </p>
           <p className="mt-1 font-serif text-2xl font-semibold text-stone-950">
             {unacknowledgedCount}
+          </p>
+        </div>
+        <div className="rounded-md border border-stone-200 bg-white px-4 py-3">
+          <p className="font-mono text-[11px] uppercase tracking-wider text-stone-500">
+            Daily Quota
+          </p>
+          <p className="mt-1 font-serif text-2xl font-semibold text-stone-950">
+            {remainingTodayUtc}
+            <span className="ml-1 font-mono text-xs font-normal text-stone-500">
+              / {dailyQuota} left
+            </span>
+          </p>
+        </div>
+        <div className="rounded-md border border-stone-200 bg-white px-4 py-3">
+          <p className="font-mono text-[11px] uppercase tracking-wider text-stone-500">
+            Private Reports
+          </p>
+          <p className="mt-1 font-serif text-2xl font-semibold text-stone-950">
+            {privateReports.length}
           </p>
         </div>
       </section>
@@ -663,6 +684,15 @@ export function MyIntelligenceWorkspace() {
             </span>
           </Button>
         ))}
+        {isAdmin && (
+          <Button
+            variant={activeTab === "admin_users" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setActiveTab("admin_users")}
+          >
+            Subscriber Allowlist
+          </Button>
+        )}
       </nav>
 
       {/* TAB 1: PERSONAL INTELLIGENCE FEED */}
@@ -1374,6 +1404,9 @@ export function MyIntelligenceWorkspace() {
           }}
         />
       )}
+
+      {/* TAB 7 (ADMIN ONLY): SUBSCRIBER ALLOWLIST MANAGEMENT */}
+      {activeTab === "admin_users" && isAdmin && <AdminUsersPanel />}
     </div>
   );
 }

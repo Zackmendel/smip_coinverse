@@ -112,6 +112,21 @@ class DatabaseSettings(BaseSettings):
     v2_subscriber_request_lease_minutes: int = Field(default=15, ge=5, le=120)
     v2_subscriber_request_max_attempts: int = Field(default=2, ge=1, le=5)
 
+    # --- V2.7-C1 Distributed PostgreSQL Rate Limiting ---
+    smip_rate_limit_enabled: bool = Field(default=True)
+    smip_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
+    smip_rate_limit_auth_challenge_ip_per_min: int = Field(default=10, ge=1, le=1000)
+    smip_rate_limit_auth_challenge_wallet_per_min: int = Field(default=5, ge=1, le=1000)
+    smip_rate_limit_auth_verify_ip_per_min: int = Field(default=10, ge=1, le=1000)
+    smip_rate_limit_auth_verify_wallet_per_min: int = Field(default=5, ge=1, le=1000)
+    smip_rate_limit_workspace_mutation_per_min: int = Field(default=60, ge=1, le=10000)
+    smip_rate_limit_admin_mutation_per_min: int = Field(default=60, ge=1, le=10000)
+    smip_rate_limit_public_get_per_min: int = Field(default=120, ge=1, le=10000)
+    smip_rate_limit_public_get_failure_mode: str = Field(
+        default="fallback_memory",
+        pattern=r"^(fallback_memory|fail_closed)$",
+    )
+
     @property
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key and self.gemini_api_key.get_secret_value().strip())

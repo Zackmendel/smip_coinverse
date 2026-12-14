@@ -838,3 +838,17 @@ export interface SubscriberTelegramStatus {
   destinations: Array<Record<string, unknown>>;
   note: string;
 }
+
+// --- V2.6 Admin Subscriber Allowlist Management Types ---
+
+export interface AdminUserRecord {
+  id: string;
+  wallet_address: string;
+  role: "admin" | "subscriber";
+  display_label: string | null;
+  is_active: boolean;
+  is_bootstrap_admin: boolean;
+  deactivated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

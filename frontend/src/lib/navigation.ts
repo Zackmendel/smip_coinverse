@@ -48,9 +48,8 @@ export const NAV_ITEMS: NavItem[] = [
   {
     href: "/my-intelligence",
     label: "My Intelligence",
-    shortDescription: "Subscriber watchlists & alerts",
+    shortDescription: "Watchlist, alerts & private research",
     icon: "workspace",
-    status: "planned",
-    phaseLabel: "V2.6",
+    status: "active",
   },
 ];

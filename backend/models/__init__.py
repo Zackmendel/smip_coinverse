@@ -1,4 +1,4 @@
-from backend.models.auth import AdminAuthChallenge, AdminAuthSession
+from backend.models.auth import AdminAuthChallenge, AdminAuthSession, ApiRateLimitBucket
 from backend.models.intelligence import (
     ALLOWED_EVIDENCE_TYPES,
     ALLOWED_PUBLICATION_STATUSES,
@@ -65,6 +65,7 @@ __all__ = [
     "DEFAULT_SENTIMENT_METHODOLOGY_VERSION",
     "AdminAuthChallenge",
     "AdminAuthSession",
+    "ApiRateLimitBucket",
     "User",
     "UserWatchlist",
     "UserAlertRule",
