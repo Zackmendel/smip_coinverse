@@ -1,3 +1,4 @@
+from backend.api.routes.admin_users import router as admin_users_router
 from backend.api.routes.assets import router as assets_router
 from backend.api.routes.auth import router as auth_router
 from backend.api.routes.coverage import router as coverage_router
@@ -13,6 +14,7 @@ from backend.api.routes.sentiment import router as sentiment_router
 
 __all__ = [
     "health_router",
+    "admin_users_router",
     "auth_router",
     "market_router",
     "assets_router",

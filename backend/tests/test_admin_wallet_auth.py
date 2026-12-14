@@ -173,10 +173,16 @@ async def test_admin_wallet_auth_lifecycle_and_report_boundaries_pg() -> None:
                     report_json={"executive_summary": "Withheld."},
                     model_name="gemini-3.8-flash-mock",
                 )
+                from backend.repositories.users import reconcile_bootstrap_admin
+
+                owner_user = await reconcile_bootstrap_admin(
+                    session, admin_wallet_address=admin_wallet
+                )
                 private_report = AiReport(
                     scope_type="asset",
                     report_type="token_research",
                     visibility="private",
+                    owner_user_id=owner_user.id,
                     publication_status="unpublished",
                     validation_status="passed",
                     title="Private Research Draft",

@@ -852,10 +852,18 @@ async def test_primary_synthesis_excludes_non_published_and_discloses_missing_ca
                     report_json={"executive_summary": "Internal draft only."},
                     model_name="gemini-3.8-flash-mock",
                 )
+                from backend.repositories.users import create_user
+                from backend.tests.auth_helpers import generate_test_solana_keypair
+
+                _, priv_wallet = generate_test_solana_keypair()
+                priv_owner = await create_user(
+                    session, wallet_address=priv_wallet, role="subscriber"
+                )
                 private_emerging = AiReport(
                     scope_type="ecosystem",
                     report_type="emerging_tokens",
                     visibility="private",
+                    owner_user_id=priv_owner.id,
                     publication_status="unpublished",
                     validation_status="passed",
                     slug=None,

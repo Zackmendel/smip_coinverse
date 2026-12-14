@@ -36,6 +36,17 @@ from backend.models.provenance import (
 )
 from backend.models.registry import Asset, Dex, Pool, TokenPool
 from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
+from backend.models.workspace import (
+    ALLOWED_RESEARCH_REQUEST_STATUSES,
+    ALLOWED_RESEARCH_REQUEST_TYPES,
+    ALLOWED_USER_ROLES,
+    User,
+    UserAlertAcknowledgement,
+    UserAlertDelivery,
+    UserAlertRule,
+    UserResearchRequest,
+    UserWatchlist,
+)
 
 __all__ = [
     "ALLOWED_EVIDENCE_TYPES",
@@ -44,13 +55,22 @@ __all__ = [
     "ALLOWED_REPORT_RELATION_TYPES",
     "ALLOWED_REPORT_TYPES",
     "ALLOWED_REPORT_VISIBILITIES",
+    "ALLOWED_RESEARCH_REQUEST_STATUSES",
+    "ALLOWED_RESEARCH_REQUEST_TYPES",
     "ALLOWED_SENTIMENT_CLASSIFICATIONS",
     "ALLOWED_SENTIMENT_CONFIDENCES",
     "ALLOWED_SENTIMENT_STATUSES",
+    "ALLOWED_USER_ROLES",
     "ALLOWED_VALIDATION_STATUSES",
     "DEFAULT_SENTIMENT_METHODOLOGY_VERSION",
     "AdminAuthChallenge",
     "AdminAuthSession",
+    "User",
+    "UserWatchlist",
+    "UserAlertRule",
+    "UserAlertDelivery",
+    "UserAlertAcknowledgement",
+    "UserResearchRequest",
     "MarketSentimentSnapshot",
     "OnchainActivitySnapshot",
     "Asset",

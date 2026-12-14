@@ -2,7 +2,7 @@
 
 from datetime import datetime
 import uuid
-from sqlalchemy import CheckConstraint, DateTime, Index, Text, desc, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, desc, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -43,13 +43,21 @@ class AdminAuthSession(Base):
     __tablename__ = "admin_auth_sessions"
     __table_args__ = (
         CheckConstraint("expires_at > issued_at", name="expires_after_issued"),
+        CheckConstraint(
+            "revoked_at IS NOT NULL OR user_id IS NOT NULL",
+            name="active_requires_user",
+        ),
         Index("ix_admin_auth_sessions_wallet_expires", "wallet_address", desc("expires_at")),
+        Index("ix_admin_auth_sessions_user_expires", "user_id", desc("expires_at")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
         server_default=func.gen_random_uuid(),
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )
     token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     csrf_token: Mapped[str] = mapped_column(Text, nullable=False)

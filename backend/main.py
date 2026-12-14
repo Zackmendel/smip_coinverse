@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from backend.api.routes import (
+    admin_users_router,
     assets_router,
     auth_router,
     coverage_router,
@@ -75,7 +76,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Accept", "Content-Type", "X-CSRF-Token"],
     )
 
@@ -85,7 +86,11 @@ def create_app(
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        if request.method != "GET" or request.url.path.startswith("/api/v1/auth/"):
+        if (
+            request.method != "GET"
+            or request.url.path.startswith("/api/v1/auth/")
+            or request.url.path.startswith("/api/v1/admin/")
+        ):
             response.headers["Cache-Control"] = "no-store"
         elif request.url.path.startswith("/api/v1/") and response.status_code == 200:
             response.headers.setdefault("Cache-Control", "public, max-age=30, stale-while-revalidate=60")
@@ -98,6 +103,7 @@ def create_app(
 
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(admin_users_router)
     app.include_router(market_router)
     app.include_router(assets_router)
     app.include_router(coverage_router)

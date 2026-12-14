@@ -7,9 +7,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.deps import get_app_settings, get_optional_admin_session, get_session
+from backend.api.deps import (
+    get_app_settings,
+    get_optional_authenticated_user,
+    get_session,
+)
 from backend.auth.service import (
-    AdminSessionContext,
+    AuthenticatedUserContext,
     AuthConfigurationError,
     AuthForbiddenError,
     AuthUnauthorizedError,
@@ -47,8 +51,10 @@ class AuthVerifyRequest(BaseModel):
 
 class AuthSessionResponse(BaseModel):
     authenticated: bool
-    role: Literal["admin", "public"]
+    role: Literal["admin", "subscriber", "public"]
+    user_id: uuid.UUID | None = None
     wallet_address: str | None = None
+    display_label: str | None = None
     expires_at: datetime | None = None
     csrf_token: str | None = None
     auth_configured: bool = True
@@ -139,8 +145,10 @@ async def verify_auth_challenge(
     )
     return AuthSessionResponse(
         authenticated=True,
-        role="admin",
+        role=admin_ctx.role,
+        user_id=admin_ctx.user_id,
         wallet_address=admin_ctx.wallet_address,
+        display_label=admin_ctx.display_label,
         expires_at=admin_ctx.expires_at,
         csrf_token=admin_ctx.csrf_token,
         auth_configured=True,
@@ -155,11 +163,11 @@ async def verify_auth_challenge(
 async def get_auth_session(
     request: Request,
     response: Response,
-    admin: AdminSessionContext | None = Depends(get_optional_admin_session),
+    user: AuthenticatedUserContext | None = Depends(get_optional_authenticated_user),
 ) -> AuthSessionResponse:
     response.headers["Cache-Control"] = "no-store"
     cfg = get_app_settings(request)
-    if admin is None:
+    if user is None:
         return AuthSessionResponse(
             authenticated=False,
             role="public",
@@ -167,10 +175,12 @@ async def get_auth_session(
         )
     return AuthSessionResponse(
         authenticated=True,
-        role="admin",
-        wallet_address=admin.wallet_address,
-        expires_at=admin.expires_at,
-        csrf_token=admin.csrf_token,
+        role=user.role,
+        user_id=user.user_id,
+        wallet_address=user.wallet_address,
+        display_label=user.display_label,
+        expires_at=user.expires_at,
+        csrf_token=user.csrf_token,
         auth_configured=True,
     )
 
@@ -178,26 +188,26 @@ async def get_auth_session(
 @router.post(
     "/logout",
     response_model=AuthSessionResponse,
-    summary="Revoke administrator session and clear session cookie",
+    summary="Revoke authenticated session and clear session cookie",
 )
 async def logout_admin_session(
     request: Request,
     response: Response,
     session: AsyncSession = Depends(get_session),
-    admin: AdminSessionContext | None = Depends(get_optional_admin_session),
+    user: AuthenticatedUserContext | None = Depends(get_optional_authenticated_user),
 ) -> AuthSessionResponse:
     response.headers["Cache-Control"] = "no-store"
     cfg = get_app_settings(request)
-    if admin is not None:
+    if user is not None:
         try:
             validate_csrf_and_origin(
                 request,
                 settings=cfg,
-                expected_csrf_token=admin.csrf_token,
+                expected_csrf_token=user.csrf_token,
             )
         except AuthForbiddenError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-        await revoke_admin_session(session, session_id=admin.session_id)
+        await revoke_admin_session(session, session_id=user.session_id)
         await session.commit()
 
     clear_session_cookie(response, request=request, settings=cfg)

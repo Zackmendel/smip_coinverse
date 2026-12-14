@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Text,
+    UniqueConstraint,
     desc,
     func,
     text,
@@ -201,8 +202,19 @@ class AiReport(Base):
             ")",
             name="public_publication_guard",
         ),
+        CheckConstraint(
+            "visibility <> 'private' OR owner_user_id IS NOT NULL",
+            name="private_requires_owner",
+        ),
+        UniqueConstraint("id", "owner_user_id", name="uq_ai_reports_id_owner"),
         Index("ix_ai_reports_generated_at", desc("generated_at")),
         Index("ix_ai_reports_status_generated", "status", desc("generated_at")),
+        Index(
+            "ix_ai_reports_owner_generated",
+            "owner_user_id",
+            desc("generated_at"),
+            postgresql_where=text("owner_user_id IS NOT NULL"),
+        ),
         Index(
             "uq_ai_reports_trigger_key",
             "trigger_key",
@@ -230,6 +242,9 @@ class AiReport(Base):
     )
     pool_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("pools.id", ondelete="SET NULL"), nullable=True
+    )
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="draft")
     report_type: Mapped[str] = mapped_column(Text, nullable=False, server_default="legacy_v1")

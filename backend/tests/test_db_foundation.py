@@ -92,6 +92,12 @@ def test_all_17_tables_registered_on_metadata() -> None:
         "admin_auth_sessions",
         "market_sentiment_snapshots",
         "onchain_activity_snapshots",
+        "users",
+        "user_watchlists",
+        "user_alert_rules",
+        "user_alert_deliveries",
+        "user_alert_acknowledgements",
+        "user_research_requests",
     }
     assert set(Base.metadata.tables.keys()) == expected
 

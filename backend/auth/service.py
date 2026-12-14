@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import secrets
+from typing import Literal
 from urllib.parse import urlsplit
 import uuid
 from fastapi import Request, Response
@@ -18,6 +19,8 @@ from backend.auth.solana import (
 )
 from backend.config import DatabaseSettings
 from backend.models.auth import AdminAuthChallenge, AdminAuthSession
+from backend.models.workspace import User
+from backend.repositories.users import get_user_by_wallet, reconcile_bootstrap_admin
 
 # __Host- prefix is enforced over HTTPS (Secure=True, Path=/, no Domain);
 # local loopback HTTP dev uses the unprefixed name because browsers reject __Host- without Secure.
@@ -42,14 +45,21 @@ class AuthForbiddenError(AuthError):
 
 
 @dataclass(frozen=True, slots=True)
-class AdminSessionContext:
-    """Verified server-side administrator session context."""
+class AuthenticatedUserContext:
+    """Verified server-side authenticated user session context (live role from `users`)."""
 
     session_id: uuid.UUID
+    user_id: uuid.UUID
     wallet_address: str
+    role: Literal["admin", "subscriber"]
     csrf_token: str
     issued_at: datetime
     expires_at: datetime
+    display_label: str | None = None
+
+
+# Backward-compatible alias for V2.4 callers.
+AdminSessionContext = AuthenticatedUserContext
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,8 +320,18 @@ async def verify_challenge_and_create_session(
     ):
         raise AuthUnauthorizedError("Invalid Solana Ed25519 signature.")
 
-    if not hmac.compare_digest(clean_wallet, admin_wallet):
-        raise AuthForbiddenError("Wallet address is not authorised for administrator access.")
+    if hmac.compare_digest(clean_wallet, admin_wallet):
+        user = await reconcile_bootstrap_admin(
+            session,
+            admin_wallet_address=admin_wallet,
+            now_utc=now,
+        )
+    else:
+        user = await get_user_by_wallet(session, clean_wallet)
+        if user is None:
+            raise AuthForbiddenError("Wallet address is not authorised.")
+        if not user.is_active:
+            raise AuthForbiddenError("User account is deactivated.")
 
     raw_token = secrets.token_urlsafe(32)
     token_hash = _hash_session_token(raw_token, secret=secret)
@@ -320,18 +340,22 @@ async def verify_challenge_and_create_session(
     expires_at = now + timedelta(seconds=ttl_seconds)
 
     sess_row = AdminAuthSession(
+        user_id=user.id,
         token_hash=token_hash,
         csrf_token=csrf_token,
-        wallet_address=clean_wallet,
+        wallet_address=user.wallet_address,
         issued_at=now,
         expires_at=expires_at,
     )
     session.add(sess_row)
     await session.flush()
 
-    ctx = AdminSessionContext(
+    ctx = AuthenticatedUserContext(
         session_id=sess_row.id,
-        wallet_address=clean_wallet,
+        user_id=user.id,
+        wallet_address=user.wallet_address,
+        role=user.role,  # type: ignore[arg-type]
+        display_label=user.display_label,
         csrf_token=csrf_token,
         issued_at=now,
         expires_at=expires_at,
@@ -339,18 +363,18 @@ async def verify_challenge_and_create_session(
     return ctx, raw_token, ttl_seconds
 
 
-async def get_active_admin_session(
+async def get_active_user_session(
     session: AsyncSession,
     *,
     request: Request,
     settings: DatabaseSettings,
     now_utc: datetime | None = None,
-) -> AdminSessionContext | None:
-    """Resolve and validate the administrator session cookie against PostgreSQL; fails closed."""
+) -> AuthenticatedUserContext | None:
+    """Resolve and validate session cookie against PostgreSQL `admin_auth_sessions` + `users`."""
     if not settings.admin_auth_configured:
         return None
     try:
-        admin_wallet, secret = _require_valid_admin_config(settings)
+        _, secret = _require_valid_admin_config(settings)
     except AuthConfigurationError:
         return None
 
@@ -363,26 +387,50 @@ async def get_active_admin_session(
 
     row = (
         await session.execute(
-            select(AdminAuthSession).where(
+            select(AdminAuthSession, User)
+            .join(User, User.id == AdminAuthSession.user_id)
+            .where(
                 AdminAuthSession.token_hash == token_hash,
                 AdminAuthSession.revoked_at.is_(None),
                 AdminAuthSession.expires_at > now,
+                User.is_active.is_(True),
             )
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
 
     if row is None:
         return None
-    if not hmac.compare_digest(row.wallet_address, admin_wallet):
-        return None
+    sess_row, user_row = row
 
-    return AdminSessionContext(
-        session_id=row.id,
-        wallet_address=row.wallet_address,
-        csrf_token=row.csrf_token,
-        issued_at=row.issued_at,
-        expires_at=row.expires_at,
+    return AuthenticatedUserContext(
+        session_id=sess_row.id,
+        user_id=user_row.id,
+        wallet_address=user_row.wallet_address,
+        role=user_row.role,  # type: ignore[arg-type]
+        display_label=user_row.display_label,
+        csrf_token=sess_row.csrf_token,
+        issued_at=sess_row.issued_at,
+        expires_at=sess_row.expires_at,
     )
+
+
+async def get_active_admin_session(
+    session: AsyncSession,
+    *,
+    request: Request,
+    settings: DatabaseSettings,
+    now_utc: datetime | None = None,
+) -> AdminSessionContext | None:
+    """Resolve and validate an active administrator session (live `users.role == 'admin'`)."""
+    ctx = await get_active_user_session(
+        session,
+        request=request,
+        settings=settings,
+        now_utc=now_utc,
+    )
+    if ctx is None or ctx.role != "admin":
+        return None
+    return ctx
 
 
 async def revoke_admin_session(
