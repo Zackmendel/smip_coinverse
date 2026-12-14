@@ -34,6 +34,8 @@ ALLOWED_EVIDENCE_TYPES: tuple[str, ...] = (
     "intelligence_event",
     "ai_report",
     "external_reference",
+    "market_sentiment_snapshot",
+    "onchain_activity_snapshot",
 )
 
 
@@ -285,7 +287,8 @@ class ReportEvidence(Base):
             "evidence_type IN ("
             "'ingestion_run', 'raw_api_response', 'token_market_snapshot', "
             "'pool_snapshot', 'ohlcv_candle', 'pool_trade', 'token_holder_snapshot', "
-            "'news_item', 'intelligence_event', 'ai_report', 'external_reference'"
+            "'news_item', 'intelligence_event', 'ai_report', 'external_reference', "
+            "'market_sentiment_snapshot', 'onchain_activity_snapshot'"
             ")",
             name="evidence_type_valid",
         ),

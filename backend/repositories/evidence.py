@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.intelligence import ALLOWED_EVIDENCE_TYPES, AiReport, IntelligenceEvent, ReportEvidence
+from backend.models.metrics import MarketSentimentSnapshot, OnchainActivitySnapshot
 from backend.models.onchain import NewsItem, OhlcvCandle, PoolTrade, TokenHolderSnapshot
 from backend.models.provenance import IngestionRun, RawApiResponse
 from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
@@ -49,6 +50,8 @@ EVIDENCE_MODEL_MAP: dict[str, tuple[type[Any], Callable[[str], Any]]] = {
     "news_item": (NewsItem, _parse_int_id),
     "intelligence_event": (IntelligenceEvent, _parse_uuid_id),
     "ai_report": (AiReport, _parse_uuid_id),
+    "market_sentiment_snapshot": (MarketSentimentSnapshot, _parse_int_id),
+    "onchain_activity_snapshot": (OnchainActivitySnapshot, _parse_int_id),
 }
 
 

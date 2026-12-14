@@ -13,6 +13,15 @@ from backend.models.intelligence import (
     ReportPublication,
     ReportRelation,
 )
+from backend.models.metrics import (
+    ALLOWED_ONCHAIN_ACTIVITY_SCOPES,
+    ALLOWED_SENTIMENT_CLASSIFICATIONS,
+    ALLOWED_SENTIMENT_CONFIDENCES,
+    ALLOWED_SENTIMENT_STATUSES,
+    DEFAULT_SENTIMENT_METHODOLOGY_VERSION,
+    MarketSentimentSnapshot,
+    OnchainActivitySnapshot,
+)
 from backend.models.onchain import (
     NewsItem,
     OhlcvCandle,
@@ -30,13 +39,20 @@ from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
 
 __all__ = [
     "ALLOWED_EVIDENCE_TYPES",
+    "ALLOWED_ONCHAIN_ACTIVITY_SCOPES",
     "ALLOWED_PUBLICATION_STATUSES",
     "ALLOWED_REPORT_RELATION_TYPES",
     "ALLOWED_REPORT_TYPES",
     "ALLOWED_REPORT_VISIBILITIES",
+    "ALLOWED_SENTIMENT_CLASSIFICATIONS",
+    "ALLOWED_SENTIMENT_CONFIDENCES",
+    "ALLOWED_SENTIMENT_STATUSES",
     "ALLOWED_VALIDATION_STATUSES",
+    "DEFAULT_SENTIMENT_METHODOLOGY_VERSION",
     "AdminAuthChallenge",
     "AdminAuthSession",
+    "MarketSentimentSnapshot",
+    "OnchainActivitySnapshot",
     "Asset",
     "Dex",
     "Pool",
