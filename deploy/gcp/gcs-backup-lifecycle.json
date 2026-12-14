@@ -1,0 +1,21 @@
+{
+  "lifecycle": {
+    "rule": [
+      {
+        "action": {
+          "type": "Delete"
+        },
+        "condition": {
+          "age": 30,
+          "matchesPrefix": [
+            "postgres/smip_"
+          ],
+          "matchesSuffix": [
+            ".dump.enc",
+            ".dump.enc.sha256"
+          ]
+        }
+      }
+    ]
+  }
+}

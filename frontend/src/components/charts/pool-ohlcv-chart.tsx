@@ -10,6 +10,7 @@ import {
   type HistogramData,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { useTheme } from "@/components/theme/theme-provider";
 import { parseDecimalNumber } from "@/lib/format";
 import type { OhlcvCandle } from "@/types/api";
 
@@ -28,6 +29,8 @@ export function PoolOhlcvChart({
   height?: number;
 }) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
   const seriesData = React.useMemo(() => {
     const byTime = new Map<
@@ -78,36 +81,36 @@ export function PoolOhlcvChart({
       width: container.clientWidth,
       height,
       layout: {
-        background: { type: ColorType.Solid, color: "#FFFFFF" },
-        textColor: "#57534E",
+        background: { type: ColorType.Solid, color: isDark ? "#1C1A17" : "#FFFFFF" },
+        textColor: isDark ? "#A8A194" : "#57534E",
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#F5F5F4" },
-        horzLines: { color: "#E7E5E4" },
+        vertLines: { color: isDark ? "#2A2722" : "#F5F5F4" },
+        horzLines: { color: isDark ? "#3A3630" : "#E7E5E4" },
       },
       crosshair: {
-        vertLine: { color: "#A8A29E", width: 1, style: 2 },
-        horzLine: { color: "#A8A29E", width: 1, style: 2 },
+        vertLine: { color: isDark ? "#78716C" : "#A8A29E", width: 1, style: 2 },
+        horzLine: { color: isDark ? "#78716C" : "#A8A29E", width: 1, style: 2 },
       },
       rightPriceScale: {
-        borderColor: "#E7E5E4",
+        borderColor: isDark ? "#3A3630" : "#E7E5E4",
       },
       timeScale: {
-        borderColor: "#E7E5E4",
+        borderColor: isDark ? "#3A3630" : "#E7E5E4",
         timeVisible: true,
         secondsVisible: false,
       },
     });
 
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "#0F766E",
-      downColor: "#B91C1C",
-      borderUpColor: "#0F766E",
-      borderDownColor: "#B91C1C",
-      wickUpColor: "#0F766E",
-      wickDownColor: "#B91C1C",
+      upColor: isDark ? "#45B880" : "#0F766E",
+      downColor: isDark ? "#E56356" : "#B91C1C",
+      borderUpColor: isDark ? "#45B880" : "#0F766E",
+      borderDownColor: isDark ? "#E56356" : "#B91C1C",
+      wickUpColor: isDark ? "#45B880" : "#0F766E",
+      wickDownColor: isDark ? "#E56356" : "#B91C1C",
     });
     candleSeries.setData(seriesData.candles);
 
@@ -134,7 +137,7 @@ export function PoolOhlcvChart({
       resizeObserver.disconnect();
       chart.remove();
     };
-  }, [seriesData, height]);
+  }, [seriesData, height, isDark]);
 
   return (
     <div

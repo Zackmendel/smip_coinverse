@@ -20,4 +20,4 @@ frontend/out
 frontend/.env.local
 frontend/.env.*.local
 frontend/next-env.d.ts
-
+smip_backup.key

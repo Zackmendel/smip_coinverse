@@ -214,6 +214,7 @@ def run_restore(
                 [
                     "pg_restore",
                     "--no-owner",
+                    "--no-comments",
                     "--exit-on-error",
                     "--host",
                     mig_conn["host"],
@@ -243,6 +244,7 @@ def run_restore(
                         container,
                         "pg_restore",
                         "--no-owner",
+                        "--no-comments",
                         "--exit-on-error",
                         "--username",
                         mig_conn["user"],

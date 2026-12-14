@@ -118,3 +118,50 @@ def test_backup_refuses_insufficient_disk_space(tmp_path: Path, monkeypatch) -> 
     assert ok is False
     assert path is None
     assert any("Insufficient disk space" in ln for ln in lines)
+
+
+def test_restore_passes_no_comments_for_non_superuser_pg16_extensions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+    from pydantic import SecretStr
+    from backend.config import DatabaseSettings
+
+    dummy_dump = tmp_path / "sample.dump"
+    dummy_dump.write_bytes(b"PGDMP")
+
+    fake_settings = DatabaseSettings(
+        _env_file=None,
+        database_migration_url=SecretStr("postgresql+asyncpg://smip_migrator:pw@127.0.0.1:5432/smip"),
+    )
+    monkeypatch.setattr("backend.scripts.restore_db.get_database_settings", lambda: fake_settings)
+    monkeypatch.setattr("backend.scripts.restore_db._verify_archive_toc", lambda *a, **kw: 10)
+    monkeypatch.setattr(
+        "backend.scripts.restore_db._run_psql_scalar", lambda *a, **kw: "0016_rate_limiting"
+    )
+
+    for mode, container in (("native", None), ("docker", "smip-postgres")):
+        captured_cmds: list[list[str]] = []
+
+        def _fake_run(cmd, **kwargs):
+            captured_cmds.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(
+            "backend.scripts.restore_db._resolve_execution_mode",
+            lambda _c, m=mode, ct=container: (m, ct),
+        )
+        monkeypatch.setattr("backend.scripts.restore_db.subprocess.run", _fake_run)
+
+        run_restore(
+            backup_file=dummy_dump,
+            target_db="smip_drill",
+            confirm_target="smip_drill",
+            docker_container=container,
+        )
+        assert len(captured_cmds) == 1
+        cmd = captured_cmds[0]
+        assert "pg_restore" in cmd
+        assert "--no-owner" in cmd
+        assert "--no-comments" in cmd
+        assert "--exit-on-error" in cmd

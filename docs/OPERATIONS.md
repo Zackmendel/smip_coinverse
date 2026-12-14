@@ -319,3 +319,65 @@ docker exec smip-postgres psql -U smip_migrator -d postgres -c "DROP DATABASE sm
    .venv/bin/python -m backend.scripts.monitor
    ```
 5. Restart `smip-api.service` and `smip-pipeline.timer` and confirm `GET /health` returns HTTP `200`.
+
+### 9.4 Authenticated Off-Site Encryption (`SMIPENC1`) & GCS Backups
+
+All new off-site PostgreSQL backups uploaded to GCS (`deploy/scripts/smip-backup-offsite.sh`) use authenticated encryption via `backend.scripts.backup_crypto`:
+
+- **Format (`SMIPENC1`):** `SMIPENC1` (8-byte magic) + `uint16_be` metadata length + UTF-8 JSON metadata (`format`, `version=1`, `cipher=aes-256-gcm`, `plaintext_size`, `plaintext_sha256`) + random 96-bit (12-byte) CSPRNG nonce + AES-256-GCM ciphertext + 128-bit (16-byte) authentication tag.
+- **Associated Authenticated Data (AAD):** Authenticates the `SMIPENC1` magic header and immutable metadata JSON without binding to mutable filenames (renaming an archive does not break decryption).
+- **Key Requirements:** `/etc/smip/backup.key` (`chmod 600`, owned by `smip:smip` inside `chmod 700 /etc/smip`) must contain exactly 64 hexadecimal characters (32 raw bytes / 256-bit key, generated via `openssl rand -hex 32`).
+- **Recovery-Key Storage Requirements:**
+  - **NEVER** upload `/etc/smip/backup.key` to the GCS backup bucket, commit it to git, or store it in `.env`.
+  - Store an offline copy of `/etc/smip/backup.key` in an operator password manager or encrypted hardware vault outside GCP. Without this key, encrypted GCS backups are permanently unrecoverable if the VM boot disk is lost.
+- **Legacy Compatibility (`Salted__` AES-256-CBC):**
+  - Earlier OpenSSL `Salted__` AES-256-CBC archives (PBKDF2-HMAC-SHA256, 600,000 iterations) remain decryptable via `backend.scripts.backup_crypto decrypt`, which emits an explicit warning identifying them as **unauthenticated**.
+  - A failed `SMIPENC1` GCM authentication **never** silently falls back to legacy CBC. Pass `--disallow-legacy-cbc` to reject legacy archives once all retained backups are `SMIPENC1`.
+- **GCS 30-Day Lifecycle Policy:**
+  - Review `deploy/gcp/gcs-backup-lifecycle.json` (deletes only objects matching prefix `postgres/smip_` and suffixes `.dump.enc` / `.dump.enc.sha256` older than 30 days). Apply manually during rollout with:
+    ```bash
+    gcloud storage buckets update gs://smip-prod-backups-data-engineering-gcp-514411 \
+      --lifecycle-file=deploy/gcp/gcs-backup-lifecycle.json
+    ```
+
+### 9.5 GCS Download, Authenticated Decryption & Isolated Restore
+
+```bash
+# 1. Create a private working directory (0700)
+WORK_DIR="$(mktemp -d -t smip-restore-XXXXXXXX)" && chmod 700 "$WORK_DIR"
+
+# 2. Download encrypted archive + transport checksum from private GCS bucket
+gcloud storage cp \
+  gs://smip-prod-backups-data-engineering-gcp-514411/postgres/<backup_name>.dump.enc \
+  gs://smip-prod-backups-data-engineering-gcp-514411/postgres/<backup_name>.dump.enc.sha256 \
+  "$WORK_DIR/"
+
+# 3. Verify transport checksum (detects accidental transfer corruption)
+(cd "$WORK_DIR" && sha256sum -c <backup_name>.dump.enc.sha256)
+
+# 4. Decrypt and verify AES-256-GCM authentication tag + plaintext SHA-256
+.venv/bin/python -m backend.scripts.backup_crypto decrypt \
+  --input "$WORK_DIR/<backup_name>.dump.enc" \
+  --output "$WORK_DIR/<backup_name>.dump" \
+  --key-file /etc/smip/backup.key
+
+# 5. Run isolated restore drill (never touches the primary database)
+.venv/bin/python -m backend.scripts.restore_db \
+  --backup-file "$WORK_DIR/<backup_name>.dump" \
+  --target-db smip_restore_drill \
+  --confirm-target smip_restore_drill \
+  --create-target-db
+
+# 6. Clean up decrypted plaintext dump after verification
+rm -rf "$WORK_DIR"
+```
+
+- **Authentication Failure Handling:** If `backup_crypto decrypt` exits non-zero with `AES-256-GCM authentication failed`, **stop immediately** — do not attempt to force-decrypt or restore the file. Verify you are using the correct key file; if the key is confirmed correct, treat the GCS object as corrupted or tampered, preserve it for investigation, and select the next most recent verified backup.
+
+### 9.6 Disaster Recovery After Complete Original VM Loss
+
+1. Provision a replacement Ubuntu 24.04 VM with PostgreSQL 16 (`listen_addresses = '127.0.0.1'`), non-root user `smip`, and deployed SMIP `smip_v2` release + `.venv`.
+2. Recreate roles `smip_migrator` and `smip_app` and fresh production `.env` (`chmod 600`).
+3. Restore `/etc/smip/backup.key` (`chmod 600`, `smip:smip`) from your offline password manager / hardware vault.
+4. Download the latest `.dump.enc` + `.dump.enc.sha256` from `gs://smip-prod-backups-data-engineering-gcp-514411/postgres/`, verify SHA-256, decrypt via `backend.scripts.backup_crypto decrypt`, and restore into `smip` using `backend.scripts.restore_db --allow-primary-restore`.
+5. Verify `.venv/bin/alembic -c database/alembic.ini current`, `backend.scripts.preflight`, and `GET /health`, then start `smip-api.service`, `smip-frontend.service`, `smip-pipeline.timer`, and `smip-backup.timer`.
