@@ -628,6 +628,7 @@ def build_v2_scheduled_triggers(
     weekly_review_weekday: int = 0,
     weekly_review_hour_utc: int = 8,
     report_types: Sequence[ReportType] | None = None,
+    include_onchain_activity: bool = False,
 ) -> list[ReportTriggerCandidate]:
     """Build deterministic V2 periodic triggers ordered secondary-before-primary.
 
@@ -635,17 +636,24 @@ def build_v2_scheduled_triggers(
     Weekly Review) so primary reports can synthesise newly published mini reports in the same slot.
     """
     now_utc = require_utc_datetime(now, field_name="now")
-    ordered_types: tuple[ReportType, ...] = tuple(report_types) if report_types is not None else (
-        # Secondary periodic reports first
-        "volume_anomalies",
-        "liquidity_watch",
-        "market_movers",
-        "emerging_tokens",
-        # Primary synthesis reports after secondary
-        "market_update_6h",
-        "daily_brief",
-        "weekly_review",
-    )
+    if report_types is not None:
+        ordered_types: tuple[ReportType, ...] = tuple(report_types)
+    else:
+        secondary: list[ReportType] = [
+            "volume_anomalies",
+            "liquidity_watch",
+            "market_movers",
+            "emerging_tokens",
+        ]
+        if include_onchain_activity:
+            secondary.append("onchain_activity")
+        ordered_types = (
+            *secondary,
+            # Primary synthesis reports after secondary
+            "market_update_6h",
+            "daily_brief",
+            "weekly_review",
+        )
 
     candidates: list[ReportTriggerCandidate] = []
     for rtype in ordered_types:
@@ -806,12 +814,29 @@ async def run_v2_hierarchical_report_stage(
             created_event_ids=created_event_ids,
             min_significance_score=cfg.price_movement_min_significance_score,
         )
+        has_fresh_onchain = False
+        if report_types is None:
+            from backend.models.metrics import OnchainActivitySnapshot
+
+            fresh_cutoff = now_utc - timedelta(minutes=60)
+            fresh_onchain_id = (
+                await session.execute(
+                    select(OnchainActivitySnapshot.id)
+                    .where(
+                        OnchainActivitySnapshot.computed_at >= fresh_cutoff,
+                        OnchainActivitySnapshot.is_stale.is_(False),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            has_fresh_onchain = fresh_onchain_id is not None
     scheduled_triggers = build_v2_scheduled_triggers(
         now=now_utc,
         daily_cutoff_hour_utc=cfg.daily_brief_cutoff_hour_utc,
         weekly_review_weekday=cfg.weekly_review_weekday,
         weekly_review_hour_utc=cfg.weekly_review_hour_utc,
         report_types=report_types,
+        include_onchain_activity=has_fresh_onchain,
     )
     candidates = [*event_triggers, *scheduled_triggers]
 

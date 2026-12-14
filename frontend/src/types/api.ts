@@ -525,3 +525,153 @@ export interface AuthSessionResponse {
   csrf_token: string | null;
   auth_configured: boolean;
 }
+
+// --- V2.5 Market Sentiment & On-Chain Activity Types ---
+
+export type SentimentStatus = "computed" | "insufficient_data";
+
+export type SentimentClassification =
+  | "bearish"
+  | "moderately_bearish"
+  | "neutral"
+  | "moderately_bullish"
+  | "bullish";
+
+export type SentimentConfidence = "low" | "medium" | "high";
+
+export type OnchainActivityScope = "dex_aggregate" | "network";
+
+export interface SentimentCoverageMetadata {
+  tracked_assets_total?: number;
+  eligible_breadth_assets_count?: number;
+  breadth_coverage_ratio?: string;
+  monitored_eligible_pools_total?: number;
+  fresh_pools_observed_count?: number;
+  dex_pool_coverage_ratio?: string;
+  matched_liquidity_cohort_pools_count?: number;
+  matched_cohort_ratio?: string;
+  deep_detail_pools_observed_count?: number;
+  is_exhaustive?: boolean;
+  coverage_disclosure?: string;
+  [key: string]: unknown;
+}
+
+export interface MarketSentimentSnapshot {
+  id: number;
+  computed_at: string;
+  window_start: string;
+  window_end: string;
+  methodology_version: string;
+  status: SentimentStatus;
+  composite_score: string | null;
+  classification: SentimentClassification | null;
+  pillar_completeness: string;
+  confidence: SentimentConfidence;
+  contributing_indicators: Record<string, unknown>;
+  coverage_metadata: SentimentCoverageMetadata;
+  limitations: string[];
+  created_at: string;
+}
+
+export interface MarketSentimentLatestResponse {
+  section_status: EditorialSectionStatus;
+  as_of: string | null;
+  freshness_sla_minutes: number;
+  is_stale: boolean;
+  status_reason: string | null;
+  coverage_note: string | null;
+  snapshot: MarketSentimentSnapshot | null;
+}
+
+export interface DexAggregateMetricsPayload {
+  active_monitored_eligible_pools_total?: number;
+  fresh_pools_observed_count?: number;
+  total_volume_24h_usd?: string | null;
+  total_volume_1h_usd?: string | null;
+  buys_24h_count?: number;
+  sells_24h_count?: number;
+  total_txns_24h_count?: number;
+  buy_transaction_share?: string | null;
+  buy_transaction_share_semantics?: string;
+  total_two_sided_liquidity_usd?: string | null;
+  matched_cohort_pool_count?: number;
+  matched_liquidity_change_pct?: string | null;
+}
+
+export interface ObservedTradesWindowPayload {
+  observed_trade_count?: number;
+  observed_pool_count?: number;
+  buy_volume_usd?: string;
+  sell_volume_usd?: string;
+  total_observed_trade_volume_usd?: string;
+  provider_flagged_anomalous_trade_count?: number;
+  smip_anomalous_trade_count?: number;
+  smip_anomalous_volume_usd?: string;
+  distinct_observed_tx_signers?: number;
+  tx_signer_semantics?: string;
+}
+
+export interface NetworkThroughputPayload {
+  total_tps?: string | null;
+  slots_per_second?: string | null;
+  sample_count?: number;
+  expected_sample_count?: number;
+  discarded_invalid_sample_count?: number;
+  total_sample_period_secs?: number;
+  total_transactions?: number;
+  latest_sample_slot?: number | null;
+  includes_consensus_vote_transactions?: boolean;
+}
+
+export interface NetworkEpochPayload {
+  epoch?: number | null;
+  slot_index?: number | null;
+  slots_in_epoch?: number | null;
+  epoch_progress_pct?: string | null;
+  absolute_slot?: number | null;
+  block_height?: number | null;
+  transaction_count?: number | null;
+}
+
+export interface OnchainActivitySnapshot {
+  id: number;
+  computed_at: string;
+  window_start: string;
+  window_end: string;
+  activity_scope: OnchainActivityScope;
+  source_provider: string;
+  is_exhaustive: boolean;
+  is_stale: boolean;
+  metrics_json: {
+    dex_aggregate?: DexAggregateMetricsPayload;
+    observed_pool_trades?: {
+      window_24h?: ObservedTradesWindowPayload;
+      window_6h?: ObservedTradesWindowPayload;
+    };
+    throughput?: NetworkThroughputPayload;
+    epoch_telemetry?: NetworkEpochPayload;
+    [key: string]: unknown;
+  };
+  coverage_metadata: Record<string, unknown>;
+  limitations: string[];
+  created_at: string;
+}
+
+export interface OnchainActivityScopeLatest {
+  section_status: EditorialSectionStatus;
+  activity_scope: OnchainActivityScope;
+  as_of: string | null;
+  freshness_sla_minutes: number;
+  is_stale: boolean;
+  status_reason: string | null;
+  coverage_note: string | null;
+  snapshot: OnchainActivitySnapshot | null;
+}
+
+export interface OnchainActivityLatestResponse {
+  as_of: string;
+  freshness_sla_minutes: number;
+  dex_aggregate: OnchainActivityScopeLatest;
+  network: OnchainActivityScopeLatest;
+  deferred_metrics_note: string;
+}

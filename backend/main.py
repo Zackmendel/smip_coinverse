@@ -27,8 +27,10 @@ from backend.api.routes import (
     intelligence_router,
     market_router,
     news_router,
+    onchain_router,
     pools_router,
     reports_router,
+    sentiment_router,
 )
 from backend.config import DatabaseSettings, get_database_settings
 from backend.db.session import create_engine_from_settings, create_session_factory
@@ -103,7 +105,9 @@ def create_app(
     app.include_router(pools_router)
     app.include_router(intelligence_router)
     app.include_router(news_router)
+    app.include_router(onchain_router)
     app.include_router(reports_router)
+    app.include_router(sentiment_router)
 
     return app
 

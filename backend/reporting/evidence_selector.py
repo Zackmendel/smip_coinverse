@@ -5,7 +5,7 @@ credentials, and explicitly records data gaps, staleness, WSOL supply caveats,
 and holder subject_type distinctions.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 import uuid
 from sqlalchemy import desc, func, select
@@ -16,6 +16,7 @@ from backend.ingestion.normalizers.supply import WRAPPED_SOL_MINT
 from backend.ingestion.serialization import to_jsonb_safe
 from backend.ingestion.timestamps import require_utc_datetime
 from backend.models.intelligence import AiReport, IntelligenceEvent
+from backend.models.metrics import MarketSentimentSnapshot
 from backend.models.onchain import NewsItem, TokenHolderSnapshot
 from backend.models.registry import Asset, Dex, Pool
 from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
@@ -32,6 +33,7 @@ from backend.reporting.taxonomy import (
     get_report_template,
 )
 from backend.repositories import coverage as coverage_repo
+from backend.repositories import metrics as metrics_repo
 from backend.repositories import read as read_repo
 
 
@@ -807,6 +809,222 @@ async def _list_published_reports_for_synthesis(
     return list((await session.execute(stmt)).scalars().all())
 
 
+_V2_5_METRICS_REPORT_TYPES: frozenset[str] = frozenset(
+    {"daily_brief", "market_update_6h", "weekly_review", "onchain_activity"}
+)
+_V2_5_METRICS_SLA_MINUTES = 60
+
+
+async def _find_sentiment_comparison(
+    session: AsyncSession,
+    *,
+    methodology_version: str,
+    target_ts: datetime,
+    tolerance: timedelta,
+) -> MarketSentimentSnapshot | None:
+    rows = (
+        await session.execute(
+            select(MarketSentimentSnapshot).where(
+                MarketSentimentSnapshot.methodology_version == methodology_version,
+                MarketSentimentSnapshot.status == "computed",
+                MarketSentimentSnapshot.composite_score.is_not(None),
+                MarketSentimentSnapshot.computed_at >= target_ts - tolerance,
+                MarketSentimentSnapshot.computed_at <= target_ts + tolerance,
+            )
+        )
+    ).scalars().all()
+    if not rows:
+        return None
+    return min(rows, key=lambda r: (abs((r.computed_at - target_ts).total_seconds()), -r.id))
+
+
+async def _add_v2_5_metrics_evidence(
+    session: AsyncSession,
+    builder: _EvidenceBuilder,
+    *,
+    report_type: ReportType,
+    now_utc: datetime,
+) -> None:
+    """Attach latest persisted V2.5 sentiment and on-chain activity snapshots to report evidence."""
+    if report_type not in _V2_5_METRICS_REPORT_TYPES:
+        return
+
+    # 1. Latest persisted Market Sentiment snapshot (+ 24h / 7d computed comparisons where available).
+    latest_sent = await metrics_repo.get_latest_market_sentiment_snapshot(session)
+    if latest_sent is None:
+        builder.gaps.append(
+            "No persisted market sentiment snapshot is available yet; do not fabricate sentiment scores or labels."
+        )
+    else:
+        sent_age_min = (now_utc - latest_sent.computed_at).total_seconds() / 60.0
+        sent_stale = sent_age_min > _V2_5_METRICS_SLA_MINUTES
+        if sent_stale:
+            if report_type == "onchain_activity":
+                builder.has_stale_data = True
+            builder.gaps.append(
+                f"Latest market sentiment snapshot is stale ({sent_age_min:.0f}m old; SLA {_V2_5_METRICS_SLA_MINUTES}m)."
+            )
+        if latest_sent.status == "insufficient_data":
+            builder.gaps.append(
+                f"Latest market sentiment snapshot has status='insufficient_data' "
+                f"(pillar_completeness={latest_sent.pillar_completeness}); do not present a composite score."
+            )
+
+        score_change_24h: str | None = None
+        score_change_7d: str | None = None
+        if latest_sent.status == "computed" and latest_sent.composite_score is not None:
+            prior_24h = await _find_sentiment_comparison(
+                session,
+                methodology_version=latest_sent.methodology_version,
+                target_ts=latest_sent.computed_at - timedelta(hours=24),
+                tolerance=timedelta(hours=3),
+            )
+            if prior_24h is not None and prior_24h.composite_score is not None:
+                score_change_24h = str(latest_sent.composite_score - prior_24h.composite_score)
+
+            prior_7d = await _find_sentiment_comparison(
+                session,
+                methodology_version=latest_sent.methodology_version,
+                target_ts=latest_sent.computed_at - timedelta(days=7),
+                tolerance=timedelta(hours=6),
+            )
+            if prior_7d is not None and prior_7d.composite_score is not None:
+                score_change_7d = str(latest_sent.composite_score - prior_7d.composite_score)
+
+        sent_snapshot: dict[str, Any] = {
+            "methodology_version": latest_sent.methodology_version,
+            "status": latest_sent.status,
+            "composite_score": (
+                str(latest_sent.composite_score) if latest_sent.composite_score is not None else None
+            ),
+            "classification": latest_sent.classification,
+            "pillar_completeness": str(latest_sent.pillar_completeness),
+            "confidence": latest_sent.confidence,
+            "is_stale": sent_stale,
+            "computed_at": latest_sent.computed_at,
+            "window_start": latest_sent.window_start,
+            "window_end": latest_sent.window_end,
+            "contributing_indicators": latest_sent.contributing_indicators,
+            "coverage_metadata": latest_sent.coverage_metadata,
+            "limitations": latest_sent.limitations,
+        }
+        if score_change_24h is not None:
+            sent_snapshot["score_change_24h"] = score_change_24h
+        if score_change_7d is not None:
+            sent_snapshot["score_change_7d"] = score_change_7d
+
+        builder.add(
+            evidence_type="market_sentiment_snapshot",
+            source="smip_sentiment",
+            record_id=str(latest_sent.id),
+            observed_at=latest_sent.computed_at,
+            ingested_at=latest_sent.created_at,
+            ingestion_run_id=None,
+            raw_api_response_id=None,
+            snapshot=sent_snapshot,
+        )
+
+    # 2. Latest persisted On-Chain Activity snapshots (`dex_aggregate` and `network`).
+    for scope_name in ("dex_aggregate", "network"):
+        snap = await metrics_repo.get_latest_onchain_activity_snapshot(
+            session, activity_scope=scope_name
+        )
+        if snap is None:
+            builder.gaps.append(
+                f"No persisted on-chain activity snapshot for scope={scope_name!r} is available yet."
+            )
+            continue
+
+        age_min = (now_utc - snap.computed_at).total_seconds() / 60.0
+        effective_stale = snap.is_stale or age_min > _V2_5_METRICS_SLA_MINUTES
+        if effective_stale:
+            if report_type == "onchain_activity":
+                builder.has_stale_data = True
+            builder.gaps.append(
+                f"Latest on-chain activity snapshot ({scope_name}) is stale or incomplete "
+                f"({age_min:.0f}m old; SLA {_V2_5_METRICS_SLA_MINUTES}m)."
+            )
+
+        flat_snap: dict[str, Any] = {
+            "activity_scope": snap.activity_scope,
+            "source_provider": snap.source_provider,
+            "is_exhaustive": snap.is_exhaustive,
+            "is_stale": effective_stale,
+            "computed_at": snap.computed_at,
+            "window_start": snap.window_start,
+            "window_end": snap.window_end,
+            "metrics_json": snap.metrics_json,
+            "coverage_metadata": snap.coverage_metadata,
+            "limitations": snap.limitations,
+        }
+        metrics = snap.metrics_json if isinstance(snap.metrics_json, dict) else {}
+        if scope_name == "dex_aggregate":
+            dex = metrics.get("dex_aggregate") if isinstance(metrics.get("dex_aggregate"), dict) else {}
+            t24 = (
+                metrics.get("observed_pool_trades", {}).get("window_24h", {})
+                if isinstance(metrics.get("observed_pool_trades"), dict)
+                else {}
+            )
+            for key in (
+                "total_volume_24h_usd",
+                "total_volume_1h_usd",
+                "total_two_sided_liquidity_usd",
+                "matched_liquidity_now_usd",
+                "matched_liquidity_24h_usd",
+                "matched_liquidity_change_pct",
+                "buy_transaction_share",
+                "buys_24h_count",
+                "sells_24h_count",
+                "total_txns_24h_count",
+                "fresh_pools_observed_count",
+                "active_monitored_eligible_pools_total",
+                "matched_cohort_pool_count",
+            ):
+                if key in dex and dex[key] is not None:
+                    flat_snap[key] = dex[key]
+            for key in (
+                "observed_trade_count",
+                "provider_flagged_anomalous_trade_count",
+                "smip_anomalous_trade_count",
+                "smip_anomalous_volume_usd",
+                "distinct_observed_tx_signers",
+            ):
+                if key in t24 and t24[key] is not None:
+                    flat_snap[key] = t24[key]
+        elif scope_name == "network":
+            tp = metrics.get("throughput") if isinstance(metrics.get("throughput"), dict) else {}
+            ep = metrics.get("epoch_telemetry") if isinstance(metrics.get("epoch_telemetry"), dict) else {}
+            for key in (
+                "total_tps",
+                "slots_per_second",
+                "sample_count",
+                "total_sample_period_secs",
+                "total_transactions",
+            ):
+                if key in tp and tp[key] is not None:
+                    flat_snap[key] = tp[key]
+            for key in ("epoch", "epoch_progress_pct"):
+                if key in ep and ep[key] is not None:
+                    flat_snap[key] = ep[key]
+
+        builder.add(
+            evidence_type="onchain_activity_snapshot",
+            source=snap.source_provider,
+            record_id=str(snap.id),
+            observed_at=snap.computed_at,
+            ingested_at=snap.created_at,
+            ingestion_run_id=None,
+            raw_api_response_id=None,
+            snapshot=flat_snap,
+        )
+
+    builder.gaps.append(
+        "Tracked DEX activity covers monitored/eligible pools only (is_exhaustive=False); "
+        "Solana network telemetry covers current RPC total TPS (including consensus votes) and epoch progress only; "
+        "non-vote TPS, network-wide DAA, total transfer volume, and notable wallet transfers remain deferred."
+    )
+
+
 async def select_v2_evidence_package(
     session: AsyncSession,
     *,
@@ -1115,10 +1333,13 @@ async def select_v2_evidence_package(
             )
             builder.add_relation("references_news", news_item_id=item.id)
 
-    if report_type == "onchain_activity":
-        builder.gaps.append(
-            "DEX-level pool activity only; total Solana network-level on-chain metrics are scheduled for V2.5."
-        )
+    # 6. Persisted V2.5 Market Sentiment and On-Chain Activity snapshots (never recalculated here).
+    await _add_v2_5_metrics_evidence(
+        session,
+        builder,
+        report_type=report_type,
+        now_utc=now,
+    )
 
     subject_label = f"Solana Ecosystem — {report_type.replace('_', ' ').title()}"
     return builder.build_package(

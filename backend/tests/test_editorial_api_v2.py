@@ -26,18 +26,26 @@ def test_editorial_openapi_routes_registered() -> None:
     assert set(paths["/api/v1/editorial/sections/{section_name}"].keys()) == {"get"}
 
 
-def test_v2_4_not_implemented_sections_never_fabricate_data() -> None:
-    sentiment = editorial_repo.build_market_sentiment_section()
-    assert sentiment["section_status"] == "not_implemented"
+@pytest.mark.asyncio
+async def test_v2_5_sections_never_fabricate_data_when_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _none_latest(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("backend.repositories.editorial.metrics_repo.get_latest_market_sentiment_snapshot", _none_latest)
+    monkeypatch.setattr("backend.repositories.editorial.metrics_repo.get_latest_onchain_activity_snapshot", _none_latest)
+
+    now = datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
+    sentiment = await editorial_repo.build_market_sentiment_section(None, now_utc=now)  # type: ignore[arg-type]
+    assert sentiment["section_status"] == "empty"
     assert sentiment["data"] is None
     assert sentiment["as_of"] is None
-    assert "V2.5" in (sentiment["status_reason"] or "")
+    assert sentiment["freshness_sla_minutes"] == 60
 
-    onchain = editorial_repo.build_onchain_activity_section()
-    assert onchain["section_status"] == "not_implemented"
+    onchain = await editorial_repo.build_onchain_activity_section(None, now_utc=now)  # type: ignore[arg-type]
+    assert onchain["section_status"] == "empty"
     assert onchain["data"] is None
     assert onchain["as_of"] is None
-    assert "V2.5" in (onchain["status_reason"] or "")
+    assert onchain["freshness_sla_minutes"] == 60
 
 
 @pytest.mark.integration
@@ -246,16 +254,14 @@ async def test_editorial_homepage_and_sections_readiness_and_isolation_pg() -> N
                 assert body["ecosystem_news"]["section_status"] in ("available", "stale")
                 assert body["compact_market_snapshot"]["section_status"] in ("available", "stale")
 
-                # 4. V2.5 sections strictly return not_implemented with null data
-                assert body["market_sentiment"]["section_status"] == "not_implemented"
-                assert body["market_sentiment"]["data"] is None
-                assert body["onchain_activity"]["section_status"] == "not_implemented"
-                assert body["onchain_activity"]["data"] is None
+                # 4. V2.5 sections now return live readiness envelopes (available | stale | empty)
+                assert body["market_sentiment"]["section_status"] in ("available", "stale", "empty")
+                assert body["onchain_activity"]["section_status"] in ("available", "stale", "empty")
 
                 # 5. Independently queryable section endpoint
                 sec_resp = await client.get("/api/v1/editorial/sections/market_sentiment")
                 assert sec_resp.status_code == 200
-                assert sec_resp.json()["section_status"] == "not_implemented"
+                assert sec_resp.json()["section_status"] in ("available", "stale", "empty")
 
                 bad_resp = await client.get("/api/v1/editorial/sections/nonexistent_section")
                 assert bad_resp.status_code == 404

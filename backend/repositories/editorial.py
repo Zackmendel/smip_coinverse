@@ -24,6 +24,7 @@ from backend.models.onchain import NewsItem
 from backend.models.registry import Asset, Dex, Pool
 from backend.models.snapshots import PoolSnapshot, TokenMarketSnapshot
 from backend.repositories import coverage as coverage_repo
+from backend.repositories import metrics as metrics_repo
 from backend.repositories import read as read_repo
 from backend.repositories import reports as reports_repo
 
@@ -490,27 +491,151 @@ async def build_ecosystem_news_section(
     )
 
 
-def build_market_sentiment_section() -> dict[str, Any]:
-    """V2.4 honest readiness state prior to V2.5 deterministic sentiment engine."""
+V2_5_METRICS_SLA_MINUTES = 60
+
+
+async def build_market_sentiment_section(
+    session: AsyncSession,
+    *,
+    now_utc: datetime,
+) -> dict[str, Any]:
+    """Assemble the live V2.5 Market Sentiment editorial section from persisted snapshots."""
+    snap = await metrics_repo.get_latest_market_sentiment_snapshot(session)
+    if snap is None:
+        return _envelope(
+            section_status="empty",
+            data=None,
+            as_of=None,
+            freshness_sla_minutes=V2_5_METRICS_SLA_MINUTES,
+            status_reason="No deterministic market sentiment snapshot has been computed yet.",
+            coverage_note=(
+                "Market sentiment is computed deterministically within SMIP's tracked Solana universe "
+                "(is_exhaustive=False); social sentiment remains deferred."
+            ),
+        )
+
+    age = _age_minutes(now_utc, snap.computed_at)
+    is_stale = age is not None and age > V2_5_METRICS_SLA_MINUTES
+    reasons: list[str] = []
+    if is_stale and age is not None:
+        reasons.append(f"Latest sentiment snapshot is {age:.0f}m old (SLA {V2_5_METRICS_SLA_MINUTES}m).")
+    if snap.status == "insufficient_data":
+        reasons.append(
+            f"Insufficient pillar completeness ({snap.pillar_completeness}); composite score is withheld."
+        )
+
+    cov_note = (
+        snap.coverage_metadata.get("coverage_disclosure")
+        if isinstance(snap.coverage_metadata, dict)
+        else None
+    ) or "Computed within SMIP's tracked Solana universe (is_exhaustive=False)."
+
     return _envelope(
-        section_status="not_implemented",
-        data=None,
-        as_of=None,
-        freshness_sla_minutes=None,
-        status_reason="Deterministic composite market sentiment methodology and history are scheduled for V2.5.",
-        coverage_note="No synthetic sentiment score or placeholder label is shown prior to V2.5.",
+        section_status="stale" if is_stale else "available",
+        data={
+            "id": snap.id,
+            "methodology_version": snap.methodology_version,
+            "status": snap.status,
+            "composite_score": str(snap.composite_score) if snap.composite_score is not None else None,
+            "classification": snap.classification,
+            "pillar_completeness": str(snap.pillar_completeness),
+            "confidence": snap.confidence,
+            "computed_at": snap.computed_at.isoformat(),
+            "window_start": snap.window_start.isoformat(),
+            "window_end": snap.window_end.isoformat(),
+            "contributing_indicators": snap.contributing_indicators,
+            "coverage_metadata": snap.coverage_metadata,
+            "limitations": snap.limitations,
+            "analytical_disclaimer": (
+                "Descriptive summary of observed conditions within SMIP's tracked universe only; "
+                "never a price forecast or trading signal."
+            ),
+        },
+        as_of=snap.computed_at,
+        freshness_sla_minutes=V2_5_METRICS_SLA_MINUTES,
+        status_reason=" ".join(reasons) if reasons else None,
+        coverage_note=cov_note,
     )
 
 
-def build_onchain_activity_section() -> dict[str, Any]:
-    """V2.4 honest readiness state prior to V2.5 DEX-vs-network on-chain intelligence."""
+async def build_onchain_activity_section(
+    session: AsyncSession,
+    *,
+    now_utc: datetime,
+) -> dict[str, Any]:
+    """Assemble the live V2.5 On-Chain Activity editorial section strictly separating DEX vs. network telemetry."""
+    dex_snap = await metrics_repo.get_latest_onchain_activity_snapshot(
+        session, activity_scope="dex_aggregate"
+    )
+    net_snap = await metrics_repo.get_latest_onchain_activity_snapshot(
+        session, activity_scope="network"
+    )
+    deferred_note = (
+        "Tracked DEX metrics cover monitored/eligible pools only (is_exhaustive=False). "
+        "Network telemetry covers current Solana RPC total TPS (including consensus votes) and epoch progress only; "
+        "non-vote TPS, network-wide DAA, total transfer volume, notable wallet transfers, and unique economic traders remain deferred."
+    )
+
+    if dex_snap is None and net_snap is None:
+        return _envelope(
+            section_status="empty",
+            data=None,
+            as_of=None,
+            freshness_sla_minutes=V2_5_METRICS_SLA_MINUTES,
+            status_reason="No on-chain DEX aggregate or Solana network telemetry snapshots have been computed yet.",
+            coverage_note=deferred_note,
+        )
+
+    def _serialize_scope(snap: Any) -> tuple[dict[str, Any] | None, bool, datetime | None]:
+        if snap is None:
+            return None, False, None
+        age = _age_minutes(now_utc, snap.computed_at)
+        stale = bool(snap.is_stale or (age is not None and age > V2_5_METRICS_SLA_MINUTES))
+        return (
+            {
+                "id": snap.id,
+                "activity_scope": snap.activity_scope,
+                "source_provider": snap.source_provider,
+                "is_exhaustive": snap.is_exhaustive,
+                "is_stale": stale,
+                "computed_at": snap.computed_at.isoformat(),
+                "window_start": snap.window_start.isoformat(),
+                "window_end": snap.window_end.isoformat(),
+                "metrics_json": snap.metrics_json,
+                "coverage_metadata": snap.coverage_metadata,
+                "limitations": snap.limitations,
+            },
+            stale,
+            snap.computed_at,
+        )
+
+    dex_data, dex_stale, dex_ts = _serialize_scope(dex_snap)
+    net_data, net_stale, net_ts = _serialize_scope(net_snap)
+    timestamps = [ts for ts in (dex_ts, net_ts) if ts is not None]
+    newest_ts = max(timestamps) if timestamps else None
+    any_stale = (dex_data is not None and dex_stale) or (net_data is not None and net_stale)
+
+    reasons: list[str] = []
+    if dex_data is None:
+        reasons.append("Tracked DEX aggregate snapshot is not yet available.")
+    elif dex_stale:
+        reasons.append("Tracked DEX aggregate snapshot is stale or incomplete.")
+    if net_data is None:
+        reasons.append("Solana network throughput telemetry snapshot is not yet available.")
+    elif net_stale:
+        reasons.append("Solana network throughput telemetry snapshot is stale or incomplete.")
+
     return _envelope(
-        section_status="not_implemented",
-        data=None,
-        as_of=None,
-        freshness_sla_minutes=None,
-        status_reason="Expanded DEX-vs-network on-chain activity intelligence is scheduled for V2.5.",
-        coverage_note="Solana network-level activity metrics are not fabricated from partial DEX pool samples.",
+        section_status="stale" if any_stale else "available",
+        data={
+            "dex_aggregate": dex_data,
+            "network": net_data,
+            "deferred_metrics_note": deferred_note,
+        },
+        as_of=newest_ts,
+        freshness_sla_minutes=V2_5_METRICS_SLA_MINUTES,
+        status_reason=" ".join(reasons) if reasons else None,
+        coverage_note=deferred_note,
     )
 
 
@@ -638,9 +763,9 @@ async def assemble_editorial_section(
     if section_name == "ecosystem_news":
         return await build_ecosystem_news_section(session, now_utc=now)
     if section_name == "market_sentiment":
-        return build_market_sentiment_section()
+        return await build_market_sentiment_section(session, now_utc=now)
     if section_name == "onchain_activity":
-        return build_onchain_activity_section()
+        return await build_onchain_activity_section(session, now_utc=now)
     if section_name == "compact_market_snapshot":
         return await build_compact_market_snapshot_section(session, now_utc=now, coverage_snap=cov)
     raise KeyError(f"Unknown editorial section: {section_name!r}")
@@ -687,8 +812,8 @@ async def assemble_editorial_homepage(
     )
     emerging_tokens = await build_emerging_tokens_section(session, now_utc=now, coverage_note=cov_note)
     ecosystem_news = await build_ecosystem_news_section(session, now_utc=now)
-    market_sentiment = build_market_sentiment_section()
-    onchain_activity = build_onchain_activity_section()
+    market_sentiment = await build_market_sentiment_section(session, now_utc=now)
+    onchain_activity = await build_onchain_activity_section(session, now_utc=now)
     compact_market_snapshot = await build_compact_market_snapshot_section(
         session, now_utc=now, coverage_snap=cov
     )

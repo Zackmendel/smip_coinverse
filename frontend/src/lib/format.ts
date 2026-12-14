@@ -86,6 +86,27 @@ export function formatFeePercent(value: string | null | undefined): string {
   return `${num.toFixed(2)}%`;
 }
 
+export function formatDecimalFixed(
+  value: string | null | undefined,
+  fractionDigits = 2
+): string {
+  const num = parseDecimalNumber(value);
+  if (num === null) return UNAVAILABLE_LABEL;
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  }).format(num);
+}
+
+export function formatRatioPercent(
+  value: string | null | undefined,
+  fractionDigits = 1
+): string {
+  const num = parseDecimalNumber(value);
+  if (num === null) return UNAVAILABLE_LABEL;
+  return `${(num * 100).toFixed(fractionDigits)}%`;
+}
+
 export function formatInteger(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return UNAVAILABLE_LABEL;

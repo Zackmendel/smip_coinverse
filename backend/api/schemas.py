@@ -605,3 +605,76 @@ class EditorialHomepageResponse(BaseModel):
     onchain_activity: EditorialSectionEnvelope[dict[str, Any]]
     compact_market_snapshot: EditorialSectionEnvelope[EditorialCompactMarketSnapshotDataOut]
 
+
+# --- V2.5 Market Sentiment & On-Chain Activity API Schemas ---
+
+
+class MarketSentimentSnapshotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    computed_at: datetime
+    window_start: datetime
+    window_end: datetime
+    methodology_version: str
+    status: Literal["computed", "insufficient_data"]
+    composite_score: Decimal | None = None
+    classification: (
+        Literal["bearish", "moderately_bearish", "neutral", "moderately_bullish", "bullish"] | None
+    ) = None
+    pillar_completeness: Decimal
+    confidence: Literal["low", "medium", "high"]
+    contributing_indicators: dict[str, Any] = Field(default_factory=dict)
+    coverage_metadata: dict[str, Any] = Field(default_factory=dict)
+    limitations: list[Any] = Field(default_factory=list)
+    created_at: datetime
+
+
+class MarketSentimentLatestResponse(BaseModel):
+    section_status: EditorialSectionStatus
+    as_of: datetime | None = None
+    freshness_sla_minutes: int = 60
+    is_stale: bool = False
+    status_reason: str | None = None
+    coverage_note: str | None = None
+    snapshot: MarketSentimentSnapshotOut | None = None
+
+
+class OnchainActivitySnapshotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    computed_at: datetime
+    window_start: datetime
+    window_end: datetime
+    activity_scope: Literal["dex_aggregate", "network"]
+    source_provider: str
+    is_exhaustive: bool
+    is_stale: bool
+    metrics_json: dict[str, Any] = Field(default_factory=dict)
+    coverage_metadata: dict[str, Any] = Field(default_factory=dict)
+    limitations: list[Any] = Field(default_factory=list)
+    created_at: datetime
+
+
+class OnchainActivityScopeLatestOut(BaseModel):
+    section_status: EditorialSectionStatus
+    activity_scope: Literal["dex_aggregate", "network"]
+    as_of: datetime | None = None
+    freshness_sla_minutes: int = 60
+    is_stale: bool = False
+    status_reason: str | None = None
+    coverage_note: str | None = None
+    snapshot: OnchainActivitySnapshotOut | None = None
+
+
+class OnchainActivityLatestResponse(BaseModel):
+    as_of: datetime
+    freshness_sla_minutes: int = 60
+    dex_aggregate: OnchainActivityScopeLatestOut
+    network: OnchainActivityScopeLatestOut
+    deferred_metrics_note: str = (
+        "Non-vote TPS, network-wide daily active addresses (DAA), total network transfer volume, "
+        "notable wallet transfers, and unique economic DEX trader counts remain deferred post-V2.5."
+    )
+

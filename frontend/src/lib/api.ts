@@ -20,9 +20,11 @@ import type {
   IntelligenceEvent,
   IntelligenceSeverity,
   MarketOverviewResponse,
+  MarketSentimentLatestResponse,
   NewsItem,
   OhlcvCandle,
   OhlcvTimeframe,
+  OnchainActivityLatestResponse,
   PaginatedResponse,
   PoolDetailResponse,
   PoolSummary,
@@ -505,4 +507,19 @@ export async function logoutAdminSession(): Promise<AuthSessionResponse> {
   return requestJson<AuthSessionResponse>("/api/v1/auth/logout", {
     method: "POST",
   });
+}
+
+// --- V2.5 Market Sentiment & On-Chain Activity Endpoints ---
+
+export async function fetchLatestSentiment(
+  options: { methodologyVersion?: string; signal?: AbortSignal } = {}
+): Promise<MarketSentimentLatestResponse> {
+  const qs = buildQuery({ methodology_version: options.methodologyVersion });
+  return requestJson<MarketSentimentLatestResponse>(`/api/v1/sentiment/latest${qs}`, options.signal);
+}
+
+export async function fetchLatestOnchainActivity(
+  signal?: AbortSignal
+): Promise<OnchainActivityLatestResponse> {
+  return requestJson<OnchainActivityLatestResponse>("/api/v1/onchain/activity/latest", signal);
 }

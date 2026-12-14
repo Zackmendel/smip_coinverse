@@ -12,6 +12,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { ErrorState, UnavailableValue } from "@/components/shared/state-views";
+import { MarketSentimentCard } from "@/components/editorial/market-sentiment-card";
+import { OnchainActivityCard } from "@/components/editorial/onchain-activity-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -221,8 +223,6 @@ export function EditorialHomepage() {
   const liqSection = data.liquidity_watch;
   const emerging = data.emerging_tokens;
   const news = data.ecosystem_news;
-  const sentiment = data.market_sentiment;
-  const onchain = data.onchain_activity;
   const snapshot = data.compact_market_snapshot;
 
   return (
@@ -748,33 +748,10 @@ export function EditorialHomepage() {
           </CardContent>
         </Card>
 
-        {/* 8. Market Sentiment & 9. On-chain Activity (5 cols, honest V2.5 readiness cards) */}
+        {/* 8. Market Sentiment & 9. On-chain Activity (5 cols, V2.5 live intelligence cards) */}
         <div className="space-y-6 lg:col-span-5">
-          <Card className="bg-white">
-            <CardHeader className="pb-3">
-              <SectionStatusHeader
-                eyebrow="Composite Market Assessment"
-                title="Market Sentiment"
-                envelope={sentiment}
-              />
-            </CardHeader>
-            <CardContent className="pt-1">
-              <SectionNotice envelope={sentiment} />
-            </CardContent>
-          </Card>
-
-          <Card className="bg-white">
-            <CardHeader className="pb-3">
-              <SectionStatusHeader
-                eyebrow="Network & DEX Telemetry"
-                title="On-chain Activity"
-                envelope={onchain}
-              />
-            </CardHeader>
-            <CardContent className="pt-1">
-              <SectionNotice envelope={onchain} />
-            </CardContent>
-          </Card>
+          <MarketSentimentCard refreshKey={refreshTick} />
+          <OnchainActivityCard refreshKey={refreshTick} />
         </div>
       </section>
 
