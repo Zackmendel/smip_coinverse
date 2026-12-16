@@ -2,8 +2,9 @@
 
 **Project:** SMIP — Solana Market Intelligence Protocol  
 **Live Application:** [https://smip.duckdns.org](https://smip.duckdns.org)  
+**Demo Video:** [Watch Project Demonstration (YouTube)](https://youtu.be/gbETAeOrF_Y?si=qaULwjCyX6vmivoT)  
 **Repository:** [https://github.com/Zackmendel/smip_coinverse](https://github.com/Zackmendel/smip_coinverse)  
-**Hackathon:** Superteam × CoinGecko Hackathon
+**Hackathon:** CoinGecko × Superteam Hackathon — Analytics Track
 
 This document complements [README.md](../README.md) with a concise technical walkthrough of SMIP's data pipeline, CoinGecko and Solana integrations, deterministic validation architecture, and honest coverage boundaries.
 
@@ -36,8 +37,9 @@ SMIP bridges this gap by combining a **PostgreSQL-backed deterministic intellige
 **Powered by [CoinGecko API](https://www.coingecko.com/)**
 
 - **Cross-venue token market data (`CoinGeckoProvider`):**
-  - `GET /coins/markets` and `GET /simple/token_price/solana` populate `token_market_snapshots` (USD price, market cap, 24h volume, 24h change).
-  - Feeds the homepage Market Tape, `/markets` directory, token detail history, and Pillars 0–1 of `smip-sentiment-v1.0` (SOL momentum and volume-weighted market breadth).
+  - `GET /coins/markets` and `GET /simple/token_price/solana` (both watchlist and bounded batches of discovered Solana mints) populate `token_market_snapshots` (USD price, market cap, 24h volume, 24h change).
+  - `GET /search/trending` and `GET /coins/top_gainers_losers` (`backend/ingestion/discovery_signals.py`) supply candidate-discovery signals that are strictly verified against Solana mints before entering bounded pool discovery.
+  - Feeds the homepage Market Tape, volume/liquidity-ranked `/markets` directory, `TokenMarketChart` history, and Pillars 0–1 of `smip-sentiment-v1.0`.
   - `GET /news` populates `external_news_items` for contextual editorial display (explicitly zero-weighted in sentiment).
 - **Solana DEX pool & holder data (`OnchainProvider`):**
   - Targets `pro-api.coingecko.com/api/v3/onchain` (keyed) with keyless fallback to `api.geckoterminal.com/api/v2`.
