@@ -123,7 +123,7 @@ export function EditorialMasthead({
           <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--editorial-muted)]">
             Solana Market Intelligence Platform · Evidence-Only Desk
           </div>
-          <h1 className="font-display text-4xl font-black uppercase leading-none tracking-tight text-[var(--editorial-ink)] sm:text-5xl lg:text-[3.35rem]">
+          <h1 className="whitespace-nowrap font-display text-3xl font-black uppercase leading-none tracking-tight text-[var(--editorial-ink)] sm:text-4xl lg:text-[2.5rem] xl:text-[2.95rem]">
             The SMIP Dispatch
           </h1>
           <p className="mt-1.5 font-serif text-[14px] italic text-[var(--editorial-muted)]">

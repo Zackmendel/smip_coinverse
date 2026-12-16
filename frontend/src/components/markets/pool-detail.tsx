@@ -68,6 +68,7 @@ export function PoolDetail({ address }: { address: string }) {
   const [timeframe, setTimeframe] = React.useState<OhlcvTimeframe>("hour");
   const [ohlcv, setOhlcv] = React.useState<PaginatedResponse<OhlcvCandle> | null>(null);
   const [ohlcvLoading, setOhlcvLoading] = React.useState(true);
+  const [ohlcvError, setOhlcvError] = React.useState<string | null>(null);
 
   const [tradeKind, setTradeKind] = React.useState<"all" | "buy" | "sell">("all");
   const [anomalousOnly, setAnomalousOnly] = React.useState(false);
@@ -122,6 +123,7 @@ export function PoolDetail({ address }: { address: string }) {
 
     async function loadOhlcv() {
       setOhlcvLoading(true);
+      setOhlcvError(null);
       try {
         const res = await fetchPoolOhlcv(address, {
           timeframe,
@@ -134,6 +136,9 @@ export function PoolDetail({ address }: { address: string }) {
       } catch (err) {
         if (!active || (err instanceof DOMException && err.name === "AbortError")) return;
         setOhlcv(null);
+        setOhlcvError(
+          err instanceof ApiError ? err.message : "Failed to load pool OHLCV candles."
+        );
       } finally {
         if (active) setOhlcvLoading(false);
       }
@@ -463,6 +468,8 @@ export function PoolDetail({ address }: { address: string }) {
         <CardContent className="pt-4">
           {ohlcvLoading ? (
             <Skeleton className="h-[340px] w-full" />
+          ) : ohlcvError ? (
+            <ErrorState title="Unable to load pool OHLCV" message={ohlcvError} />
           ) : !ohlcv || ohlcv.items.length === 0 ? (
             <EmptyState
               title={`No ${timeframe} candles available`}

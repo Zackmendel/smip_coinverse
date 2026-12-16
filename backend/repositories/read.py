@@ -5,8 +5,9 @@ FastAPI route handlers).
 """
 
 from datetime import datetime
+from decimal import Decimal
 import uuid
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +55,45 @@ async def get_latest_pool_snapshots(
     return {row.pool_id: row for row in rows}
 
 
+def asset_market_rank_key(
+    *,
+    price_usd: Decimal | None,
+    volume_24h_usd: Decimal | None,
+    liquidity_usd: Decimal | None,
+    symbol: str | None,
+    mint_address: str,
+) -> tuple[int, int, Decimal, int, Decimal, int, str, str]:
+    """Deterministic sort key for default market table ranking (exact Decimal, NULLs last).
+
+    1. Priced assets (`price_usd is not None`) rank before unpriced assets.
+    2. Priced assets: 24h trading volume descending, then liquidity descending.
+    3. Unpriced assets: available liquidity descending, then available volume descending.
+    4. Missing values stay NULL (never coerced to 0) and sort after present values.
+    """
+    has_price = 0 if price_usd is not None else 1
+    if has_price == 0:
+        primary_missing = 0 if volume_24h_usd is not None else 1
+        primary_val = -volume_24h_usd if volume_24h_usd is not None else Decimal(0)
+        secondary_missing = 0 if liquidity_usd is not None else 1
+        secondary_val = -liquidity_usd if liquidity_usd is not None else Decimal(0)
+    else:
+        primary_missing = 0 if liquidity_usd is not None else 1
+        primary_val = -liquidity_usd if liquidity_usd is not None else Decimal(0)
+        secondary_missing = 0 if volume_24h_usd is not None else 1
+        secondary_val = -volume_24h_usd if volume_24h_usd is not None else Decimal(0)
+    sym_missing = 0 if symbol else 1
+    return (
+        has_price,
+        primary_missing,
+        primary_val,
+        secondary_missing,
+        secondary_val,
+        sym_missing,
+        (symbol or "").upper(),
+        mint_address,
+    )
+
+
 async def list_assets(
     session: AsyncSession,
     *,
@@ -62,7 +102,7 @@ async def list_assets(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[Asset], int]:
-    """Return paginated assets and total count."""
+    """Return paginated assets ranked by price presence, 24h volume, and liquidity."""
     base = select(Asset)
     if active_only:
         base = base.where(Asset.is_active.is_(True))
@@ -78,11 +118,75 @@ async def list_assets(
         )
 
     total = int((await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one())
-    items = list(
-        (await session.execute(base.order_by(Asset.symbol.asc().nulls_last(), Asset.mint_address.asc()).limit(limit).offset(offset)))
-        .scalars()
-        .all()
+
+    latest_tms_sub = (
+        select(
+            TokenMarketSnapshot.asset_id.label("asset_id"),
+            TokenMarketSnapshot.aggregated_price_usd.label("price_usd"),
+            TokenMarketSnapshot.aggregated_volume_24h_usd.label("tms_volume_24h_usd"),
+        )
+        .distinct(TokenMarketSnapshot.asset_id)
+        .order_by(
+            TokenMarketSnapshot.asset_id,
+            desc(TokenMarketSnapshot.observed_at),
+            desc(TokenMarketSnapshot.id),
+        )
+        .subquery("latest_tms")
     )
+
+    latest_ps_sub = (
+        select(
+            PoolSnapshot.pool_id.label("pool_id"),
+            PoolSnapshot.pool_liquidity_usd.label("pool_liquidity_usd"),
+            PoolSnapshot.pool_volume_24h_usd.label("pool_volume_24h_usd"),
+        )
+        .distinct(PoolSnapshot.pool_id)
+        .order_by(
+            PoolSnapshot.pool_id,
+            desc(PoolSnapshot.observed_at),
+            desc(PoolSnapshot.id),
+        )
+        .subquery("latest_ps")
+    )
+    asset_pool_metrics_sub = (
+        select(
+            TokenPool.asset_id.label("asset_id"),
+            func.max(latest_ps_sub.c.pool_liquidity_usd).label("best_liquidity_usd"),
+            func.max(latest_ps_sub.c.pool_volume_24h_usd).label("best_pool_volume_24h_usd"),
+        )
+        .join(latest_ps_sub, latest_ps_sub.c.pool_id == TokenPool.pool_id)
+        .group_by(TokenPool.asset_id)
+        .subquery("asset_pool_metrics")
+    )
+
+    effective_volume = func.coalesce(
+        latest_tms_sub.c.tms_volume_24h_usd,
+        asset_pool_metrics_sub.c.best_pool_volume_24h_usd,
+    )
+    has_price_rank = case((latest_tms_sub.c.price_usd.is_not(None), 0), else_=1)
+    primary_metric = case(
+        (latest_tms_sub.c.price_usd.is_not(None), effective_volume),
+        else_=asset_pool_metrics_sub.c.best_liquidity_usd,
+    )
+    secondary_metric = case(
+        (latest_tms_sub.c.price_usd.is_not(None), asset_pool_metrics_sub.c.best_liquidity_usd),
+        else_=asset_pool_metrics_sub.c.best_pool_volume_24h_usd,
+    )
+
+    ranked_stmt = (
+        base.outerjoin(latest_tms_sub, latest_tms_sub.c.asset_id == Asset.id)
+        .outerjoin(asset_pool_metrics_sub, asset_pool_metrics_sub.c.asset_id == Asset.id)
+        .order_by(
+            has_price_rank.asc(),
+            primary_metric.desc().nulls_last(),
+            secondary_metric.desc().nulls_last(),
+            Asset.symbol.asc().nulls_last(),
+            Asset.mint_address.asc(),
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    items = list((await session.execute(ranked_stmt)).scalars().all())
     return items, total
 
 

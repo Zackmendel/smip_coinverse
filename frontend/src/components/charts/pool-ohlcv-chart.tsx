@@ -14,6 +14,20 @@ import { useTheme } from "@/components/theme/theme-provider";
 import { parseDecimalNumber } from "@/lib/format";
 import type { OhlcvCandle } from "@/types/api";
 
+function resolveCandlePriceFormat(
+  candles: CandlestickData<UTCTimestamp>[]
+): { type: "price"; precision: number; minMove: number } {
+  const positives = candles.map((c) => c.close).filter((p) => p > 0);
+  if (positives.length === 0) {
+    return { type: "price", precision: 2, minMove: 0.01 };
+  }
+  const minPrice = Math.min(...positives);
+  if (minPrice < 0.0001) return { type: "price", precision: 8, minMove: 0.00000001 };
+  if (minPrice < 0.01) return { type: "price", precision: 6, minMove: 0.000001 };
+  if (minPrice < 1) return { type: "price", precision: 4, minMove: 0.0001 };
+  return { type: "price", precision: 2, minMove: 0.01 };
+}
+
 /**
  * Editorial-styled TradingView Lightweight Charts candlestick + volume chart.
  *
@@ -50,7 +64,8 @@ export function PoolOhlcvChart({
         open === null ||
         high === null ||
         low === null ||
-        close === null
+        close === null ||
+        high < low
       ) {
         continue;
       }
@@ -67,9 +82,11 @@ export function PoolOhlcvChart({
     }
 
     const sorted = Array.from(byTime.entries()).sort((a, b) => a[0] - b[0]);
+    const candleList = sorted.map(([, v]) => v.candle);
     return {
-      candles: sorted.map(([, v]) => v.candle),
+      candles: candleList,
       volumes: sorted.map(([, v]) => v.volume),
+      priceFormat: resolveCandlePriceFormat(candleList),
     };
   }, [candles]);
 
@@ -78,7 +95,7 @@ export function PoolOhlcvChart({
     if (!container || seriesData.candles.length === 0) return;
 
     const chart = createChart(container, {
-      width: container.clientWidth,
+      width: container.clientWidth || 600,
       height,
       layout: {
         background: { type: ColorType.Solid, color: isDark ? "#1C1A17" : "#FFFFFF" },
@@ -111,6 +128,7 @@ export function PoolOhlcvChart({
       borderDownColor: isDark ? "#E56356" : "#B91C1C",
       wickUpColor: isDark ? "#45B880" : "#0F766E",
       wickDownColor: isDark ? "#E56356" : "#B91C1C",
+      priceFormat: seriesData.priceFormat,
     });
     candleSeries.setData(seriesData.candles);
 
@@ -139,10 +157,21 @@ export function PoolOhlcvChart({
     };
   }, [seriesData, height, isDark]);
 
+  if (seriesData.candles.length === 0) {
+    return (
+      <div
+        className="flex w-full items-center justify-center rounded-md border border-stone-200/80 bg-[var(--editorial-surface)] px-4 text-center text-xs text-stone-500"
+        style={{ height }}
+      >
+        No valid OHLCV candles available to plot.
+      </div>
+    );
+  }
+
   return (
     <div
       ref={containerRef}
-      className="w-full overflow-hidden rounded-md border border-stone-200/80 bg-white"
+      className="w-full overflow-hidden rounded-md border border-stone-200/80 bg-[var(--editorial-surface)]"
       style={{ height }}
       aria-label="Pool-specific OHLCV price and volume chart"
     />

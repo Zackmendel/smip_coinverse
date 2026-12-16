@@ -52,7 +52,16 @@ TEST_LOCK_KEY = 0x534D4950_00059999  # Dedicated test advisory lock key
 def test_schedule_due_calculation_utc_boundaries_and_catchup() -> None:
     # 1. Never-run state: all automatic jobs due in exact order; `seed` skipped as manual_only
     eval_empty = evaluate_due_jobs(now=T0, last_success_by_job={})
-    assert eval_empty.due_jobs == ("market", "pools", "pool_details", "news", "supply", "holders")
+    assert eval_empty.due_jobs == (
+        "market",
+        "pools",
+        "pool_discovery",
+        "pool_monitoring",
+        "pool_details",
+        "news",
+        "supply",
+        "holders",
+    )
     assert ("seed", "manual_only") in eval_empty.skipped_jobs
 
     # 2. Exact UTC boundary (15m elapsed) -> due; 14m59s -> not due; non-UTC offset normalized cleanly
@@ -60,13 +69,15 @@ def test_schedule_due_calculation_utc_boundaries_and_catchup() -> None:
     last_ok = {
         "market": (T0 - timedelta(minutes=15)).astimezone(plus_2h),  # exactly 15m -> due
         "pools": T0 - timedelta(minutes=14, seconds=59),  # 1s short -> not due
+        "pool_discovery": T0 - timedelta(minutes=60),  # exactly 60m -> due
+        "pool_monitoring": T0 - timedelta(minutes=14),  # not due
         "pool_details": T0 - timedelta(hours=10),  # 10 missed intervals -> ONE catch-up entry
         "news": T0 - timedelta(minutes=30),  # not due
         "supply": T0 - timedelta(hours=6),  # exactly 6h -> due
         "holders": T0 - timedelta(hours=5, minutes=59),  # not due
     }
     eval_mixed = evaluate_due_jobs(now=T0, last_success_by_job=last_ok)
-    assert eval_mixed.due_jobs == ("market", "pool_details", "supply")
+    assert eval_mixed.due_jobs == ("market", "pool_discovery", "pool_details", "supply")
     assert eval_mixed.due_jobs.count("pool_details") == 1  # single catch-up, no replay storm
 
     # 3. Naive datetime rejected

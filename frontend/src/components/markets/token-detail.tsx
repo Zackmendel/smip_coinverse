@@ -16,6 +16,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { PoolOhlcvChart } from "@/components/charts/pool-ohlcv-chart";
+import { TokenMarketChart } from "@/components/charts/token-market-chart";
 import { PaginationBar } from "@/components/shared/pagination-bar";
 import {
   CopyableAddress,
@@ -109,6 +110,7 @@ export function TokenDetail({ mint }: { mint: string }) {
   const [timeframe, setTimeframe] = React.useState<OhlcvTimeframe>("hour");
   const [ohlcv, setOhlcv] = React.useState<PaginatedResponse<OhlcvCandle> | null>(null);
   const [ohlcvLoading, setOhlcvLoading] = React.useState(false);
+  const [ohlcvError, setOhlcvError] = React.useState<string | null>(null);
 
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -171,6 +173,7 @@ export function TokenDetail({ mint }: { mint: string }) {
 
     async function loadOhlcv() {
       setOhlcvLoading(true);
+      setOhlcvError(null);
       try {
         const res = await fetchPoolOhlcv(poolAddr, {
           timeframe,
@@ -183,6 +186,9 @@ export function TokenDetail({ mint }: { mint: string }) {
       } catch (err) {
         if (!active || (err instanceof DOMException && err.name === "AbortError")) return;
         setOhlcv(null);
+        setOhlcvError(
+          err instanceof ApiError ? err.message : "Failed to load pool OHLCV candles."
+        );
       } finally {
         if (active) setOhlcvLoading(false);
       }
@@ -241,6 +247,27 @@ export function TokenDetail({ mint }: { mint: string }) {
   }
 
   const snap = detail.latest_market_snapshot;
+  const fallbackPool =
+    !snap
+      ? detail.pools.find(
+          (p) =>
+            p.latest_snapshot &&
+            (p.token_position === 0
+              ? p.latest_snapshot.pool_base_price_usd !== null
+              : p.token_position === 1
+                ? p.latest_snapshot.pool_quote_price_usd !== null
+                : false)
+        ) ?? null
+      : null;
+  const fallbackSnap = fallbackPool?.latest_snapshot ?? null;
+  const fallbackPriceUsd =
+    fallbackPool && fallbackSnap
+      ? fallbackPool.token_position === 0
+        ? fallbackSnap.pool_base_price_usd
+        : fallbackPool.token_position === 1
+          ? fallbackSnap.pool_quote_price_usd
+          : null
+      : null;
   const freshness = evaluateFreshness(snap?.observed_at);
   const isWsol = detail.mint_address === WSOL_MINT;
   const selectedPool =
@@ -328,7 +355,9 @@ export function TokenDetail({ mint }: { mint: string }) {
                 ? freshness.isStale
                   ? `Recorded snapshot exceeds ${STALE_THRESHOLD_MINUTES}-minute SLA — values reflect historical observations, not live prices.`
                   : `Latest aggregated snapshot from ${snap.source}.`
-                : "No CoinGecko market snapshot has been persisted for this asset yet."}
+                : fallbackPool && fallbackSnap
+                  ? `No CoinGecko aggregated snapshot yet — displaying Pool-Derived · GeckoTerminal metrics from associated pool (${fallbackPool.name ?? fallbackPool.pool_address}). Figures reflect that pool only, not token-wide aggregated volume.`
+                  : "No CoinGecko market snapshot has been persisted for this asset yet."}
             </p>
             {isWsol && (
               <p className="text-[11px] opacity-85">
@@ -351,20 +380,41 @@ export function TokenDetail({ mint }: { mint: string }) {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-medium text-stone-500">
-              Recorded Aggregated Price
+              {snap ? "Recorded Aggregated Price" : fallbackPriceUsd ? "Pool-Derived Price" : "Recorded Aggregated Price"}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-1">
             <div className="font-mono text-2xl font-semibold text-stone-900 tabular-nums">
               {snap?.aggregated_price_usd ? (
                 formatUsdPrice(snap.aggregated_price_usd)
+              ) : fallbackPriceUsd ? (
+                formatUsdPrice(fallbackPriceUsd)
               ) : (
                 <UnavailableValue />
               )}
             </div>
             <div className="flex items-center gap-2 text-[11px] text-stone-500">
-              <span>24h:</span>
-              <PercentText value={snap?.price_change_24h_pct} />
+              {snap ? (
+                <>
+                  <span>24h:</span>
+                  <PercentText value={snap.price_change_24h_pct} />
+                </>
+              ) : fallbackSnap ? (
+                <span className="font-mono text-[10px] uppercase">
+                  Pool-Derived · GeckoTerminal
+                  {fallbackSnap.pool_liquidity_usd
+                    ? ` · Liq ${formatUsdCompact(fallbackSnap.pool_liquidity_usd)}`
+                    : ""}
+                  {fallbackSnap.pool_volume_24h_usd
+                    ? ` · 24h Vol ${formatUsdCompact(fallbackSnap.pool_volume_24h_usd)}`
+                    : ""}
+                </span>
+              ) : (
+                <>
+                  <span>24h:</span>
+                  <PercentText value={null} />
+                </>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -496,6 +546,8 @@ export function TokenDetail({ mint }: { mint: string }) {
           <CardContent className="pt-4">
             {ohlcvLoading ? (
               <Skeleton className="h-[320px] w-full" />
+            ) : ohlcvError ? (
+              <ErrorState title="Unable to load pool OHLCV" message={ohlcvError} />
             ) : !ohlcv || ohlcv.items.length === 0 ? (
               <EmptyState
                 title={`No ${timeframe} OHLCV candles recorded`}
@@ -541,7 +593,11 @@ export function TokenDetail({ mint }: { mint: string }) {
               />
             </div>
           ) : (
-            <Table>
+            <>
+              <div className="border-b border-stone-100 p-4">
+                <TokenMarketChart snapshots={history.items} height={260} />
+              </div>
+              <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead>Observed (UTC)</TableHead>
@@ -589,6 +645,7 @@ export function TokenDetail({ mint }: { mint: string }) {
                 ))}
               </TableBody>
             </Table>
+            </>
           )}
         </CardContent>
         {history && (

@@ -25,6 +25,8 @@ class JobScheduleRule:
 DEFAULT_PIPELINE_SCHEDULE: tuple[JobScheduleRule, ...] = (
     JobScheduleRule(job_name="market", interval=timedelta(minutes=15), automatic=True),
     JobScheduleRule(job_name="pools", interval=timedelta(minutes=15), automatic=True),
+    JobScheduleRule(job_name="pool_discovery", interval=timedelta(minutes=60), automatic=True),
+    JobScheduleRule(job_name="pool_monitoring", interval=timedelta(minutes=15), automatic=True),
     JobScheduleRule(job_name="pool_details", interval=timedelta(minutes=60), automatic=True),
     JobScheduleRule(job_name="news", interval=timedelta(minutes=60), automatic=True),
     JobScheduleRule(job_name="supply", interval=timedelta(hours=6), automatic=True),
